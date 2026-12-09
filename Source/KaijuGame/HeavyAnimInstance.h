@@ -100,6 +100,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|OneShots", meta = (ClampMin = "-1", ClampMax = "1"))
 	float ForwardDashMinDot = 0.5f;
 
+	/** Played on a back-step (Heavy jumps backward, facing the camera's view direction or the lock-on target). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|OneShots")
+	TObjectPtr<UAnimSequenceBase> BackwardDashAnim;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|OneShots", meta = (ClampMin = "0.05"))
+	float BackwardDashAnimPlayRate = 1.f;
+
 	/** Played when the hover catches Heavy after a fall. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|OneShots")
 	TObjectPtr<UAnimSequenceBase> LandingAnim;
@@ -184,7 +191,7 @@ public:
 
 	/**
 	 * Blend weight for the strafe blend space (Blend node alpha: 0 = BS_Heavy_Movement, 1 = BS_Heavy_Strafe).
-	 * Rises when locked on and fades out while airborne so the air poses still play.
+	 * Rises when locked on; fades out while airborne (air poses) and while running locked on (normal run).
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = "Heavy|Anim")
 	float StrafeAlpha = 0.f;
@@ -230,6 +237,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Heavy|Anim")
 	bool IsPlayingJumpAnim() const;
 
+	/** True while a forward or backward dash one-shot is playing (not counting its blend-out). */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Anim")
+	bool IsPlayingDashAnim() const;
+
 protected:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
@@ -249,6 +260,9 @@ private:
 
 	/** Dynamic montage created for the current/last jump. */
 	TWeakObjectPtr<UAnimMontage> JumpMontage;
+
+	/** Dynamic montage created for the current/last dash. */
+	TWeakObjectPtr<UAnimMontage> DashMontage;
 
 	UPROPERTY(Transient)
 	TObjectPtr<ACharacter> OwnerCharacter;

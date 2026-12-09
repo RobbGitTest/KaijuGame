@@ -1,6 +1,6 @@
 # KaijuGame: Game Design Document
 
-> Status: v0.3 (movement: sprint, liftoff and fuel thrust replace the boost-meter jump). Items marked **[TUNE]** are starting values to adjust by feel.
+> Status: v0.4 (lock-on running and dashing; no firing while running or dashing). Items marked **[TUNE]** are starting values to adjust by feel.
 > Items marked **[OPEN]** are undecided. Claude should ask before assuming.
 
 ## 1. Vision
@@ -76,7 +76,7 @@ Gamepad and keyboard/mouse are supported equally via **Enhanced Input**
 | Fire (machine gun) | Right trigger | Left mouse |
 | Charged shot | Hold right trigger | Hold left mouse |
 | Lightning sword special | **[OPEN]** | **[OPEN]** |
-| Lock-on toggle | Right stick click | **[OPEN]** (e.g. Q or middle mouse) |
+| Lock-on toggle | Right stick click | Middle mouse |
 
 Bindings are placeholders and can change.
 
@@ -87,9 +87,14 @@ Bindings are placeholders and can change.
 **Free movement (no lock-on):** Heavy turns to face the direction of the movement input,
 relative to the camera.
 
-**Lock-on movement:** when locked to a target, Heavy always faces the target and **strafes
+**Lock-on movement:** when locked to a target, Heavy faces the target and **strafes
 around it**. Movement input moves Heavy relative to the target (left/right orbits, forward/back
-closes and opens distance).
+closes and opens distance). Two actions break the facing while the lock and camera stay on the target:
+- **Running (hold sprint with a direction):** Heavy turns to face the movement input and runs that way.
+  Releasing sprint turns it back to the target.
+- **Dashing with a direction:** Heavy quickly turns to the dash direction, lunges, then turns back to the
+  target when the dash animation ends (or goes straight into a run if sprint is held). A dash with no
+  direction is a back-step that keeps facing the target.
 
 Switching between schemes should be smooth. The mech rotates, not snaps.
 
@@ -151,6 +156,8 @@ Switching between schemes should be smooth. The mech rotates, not snaps.
 | Dash tap window | released within 0.15 s |
 | Air dashes per airtime | 1 |
 | Dash invulnerability window (unused yet) | 0.15 s |
+| Lock-on turn rate (strafing / running / dashing) | 540 / 900 / 1800 °/s |
+| Firing resumes after a run or dash (see 9.6) | 0.3 s |
 
 ## 9. Combat
 
@@ -176,6 +183,15 @@ Switching between schemes should be smooth. The mech rotates, not snaps.
 ### 9.5 Damage model
 - Player: **health bar only**. Damage should feel **punishing**: a few big hits are dangerous, with clear hit feedback (screen flash, shake, sound).
 - Enemies: health values, with optional weak points on massive kaiju **[OPEN]**.
+
+### 9.6 Firing restrictions
+Moving fast and attacking are a trade-off. These rules apply with or without lock-on:
+- Heavy **cannot fire while sprint is held**, or **during a dash and its animation**.
+- Firing becomes available again a short moment after the run or dash ends, so Heavy can turn back to the target.
+- **Machine gun:** if fire is still held at that point, it **resumes by itself**, with no new press.
+- **Charged shot:** running or dashing **cancels the charge**. The charge is lost, not fired or saved.
+- **[OPEN]**: the machine gun and the charged shot are both bound to holding the same button (see 7), so
+  they need separate inputs or a rule for telling them apart.
 
 ## 10. Enemies
 

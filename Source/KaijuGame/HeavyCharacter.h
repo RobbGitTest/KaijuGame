@@ -43,6 +43,13 @@ public:
 	USpringArmComponent* GetCameraBoom() const { return CameraBoom; }
 	UCameraComponent* GetFollowCamera() const { return FollowCamera; }
 
+	/**
+	 * Whether weapons may fire right now. False while the sprint button is held, during a dash and its animation,
+	 * and for FireResumeDelay afterwards. Nothing fires yet: the future weapon code should check this every shot.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Weapons")
+	bool CanFire() const;
+
 	// --- Lock-on -----------------------------------------------------------------------------
 
 	/** Toggle: lock onto the best target in view, or release the current lock. */
@@ -213,6 +220,12 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|LockOn|Camera")
 	bool bAllowLookWhileLockedOn = false;
 
+	// --- Weapons ---------------------------------------------------------------------------
+
+	/** Firing stays blocked this long after a run or dash ends (s), while Heavy settles and turns back to the target. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Weapons", meta = (ClampMin = "0", Units = "s"))
+	float FireResumeDelay = 0.3f;
+
 	// --- Dash VFX --------------------------------------------------------------------------
 
 	/** Niagara system spawned when a dash starts (e.g. NS_Impulse). Empty = none. */
@@ -353,6 +366,11 @@ protected:
 	void HandleDashStarted();
 
 private:
+	/** True while a run or dash is blocking weapons (without the resume delay). */
+	bool IsFireBlockedByMovement() const;
+
+	double LastFireBlockedTime = -1.0e9;
+
 	AActor* FindBestLockOnTarget() const;
 	FVector GetTargetAimPoint(const AActor* Target) const;
 	void UpdateLockOn(float DeltaSeconds);

@@ -69,6 +69,10 @@ bool UHeavyMovementComponent::TryLiftoff()
 	}
 
 	Velocity = FVector(Horizontal.X, Horizontal.Y, LiftoffVerticalSpeed);
+	if (bLastDashWasBackstep)
+	{
+		DashFacingEndTime = -1.0e9; // The jump replaces the back-step animation.
+	}
 	bInLiftoff = true;
 	bHoverGrounded = false;
 	GroundedTime = 0.f;
@@ -132,9 +136,15 @@ float UHeavyMovementComponent::GetTimeSinceDashStart() const
 
 FRotator UHeavyMovementComponent::GetDeltaRotation(float DeltaTime) const
 {
+	if (IsBackstepFacing() && IsDashing())
+	{
+		return FRotator(0.f, 180.f / FMath::Max(BackstepTurnTime, 0.001f) * DeltaTime, 0.f);
+	}
 	if (IsLockedOn())
 	{
-		const float Rate = IsHoldingDashFacing() ? LockedDashTurnRate : LockOnTurnRate;
+		const float Rate = IsBackstepFacing() ? LockOnTurnRate
+			: IsLockedRunning() ? LockedRunTurnRate
+			: (IsHoldingDashFacing() ? LockedDashTurnRate : LockOnTurnRate);
 		return FRotator(0.f, Rate * DeltaTime, 0.f);
 	}
 
@@ -145,20 +155,58 @@ FRotator UHeavyMovementComponent::GetDeltaRotation(float DeltaTime) const
 
 FRotator UHeavyMovementComponent::ComputeOrientToMovementRotation(const FRotator& CurrentRotation, float DeltaTime, FRotator& DeltaRotation) const
 {
+	// Back-step: hold the facing it started with, or keep tracking the target when locked on (below).
+	const bool bBackstepFacing = IsBackstepFacing();
+	if (bBackstepFacing && !IsLockedOn() && !BackstepFaceDirection.IsNearlyZero())
+	{
+		return FRotator(0.f, BackstepFaceDirection.Rotation().Yaw, 0.f);
+	}
 	if (!IsLockedOn() || !UpdatedComponent)
 	{
 		return Super::ComputeOrientToMovementRotation(CurrentRotation, DeltaTime, DeltaRotation);
 	}
 
-	// Locked on: face the dash direction during a locked dash, otherwise the target. Movement input only strafes.
-	FVector FaceDir = IsHoldingDashFacing()
-		? DashDirection
-		: (LockOnFocusLocation - UpdatedComponent->GetComponentLocation()).GetSafeNormal2D();
+	// Locked on: face the input while running, the dash direction during a locked dash, otherwise the target
+	// (where movement input only strafes).
+	FVector FaceDir;
+	if (!bBackstepFacing && IsLockedRunning())
+	{
+		FaceDir = Acceleration.GetSafeNormal2D();
+	}
+	else if (!bBackstepFacing && IsHoldingDashFacing())
+	{
+		FaceDir = DashDirection;
+	}
+	else
+	{
+		FaceDir = (LockOnFocusLocation - UpdatedComponent->GetComponentLocation()).GetSafeNormal2D();
+	}
 	if (FaceDir.IsNearlyZero())
 	{
 		return CurrentRotation;
 	}
 	return FRotator(0.f, FaceDir.Rotation().Yaw, 0.f);
+}
+
+void UHeavyMovementComponent::SetSprinting(bool bNewSprinting, float LockedRunDelay)
+{
+	const UWorld* World = GetWorld();
+	if (bNewSprinting && !bWantsToSprint && World)
+	{
+		LockedRunStartTime = World->GetTimeSeconds() + FMath::Max(0.f, LockedRunDelay);
+	}
+	bWantsToSprint = bNewSprinting;
+}
+
+bool UHeavyMovementComponent::IsLockedRunning() const
+{
+	const UWorld* World = GetWorld();
+	if (!World || World->GetTimeSeconds() < LockedRunStartTime)
+	{
+		return false;
+	}
+	// The dash keeps priority while it is moving Heavy; after that, running takes over from the dash facing.
+	return bLockedRunFacesInput && IsLockedOn() && bWantsToSprint && !IsDashing() && !Acceleration.GetSafeNormal2D().IsNearlyZero();
 }
 
 void UHeavyMovementComponent::SetLockOnTarget(AActor* NewTarget)
@@ -231,12 +279,24 @@ bool UHeavyMovementComponent::TryDash(FVector WorldDirection, FVector FallbackFo
 		return false;
 	}
 
+	// Facing for a back-step: the lock-on target, or where the camera looks.
+	FVector FaceDir = FallbackForward.GetSafeNormal2D();
+	if (IsLockedOn())
+	{
+		const FVector ToTarget = (LockOnFocusLocation - UpdatedComponent->GetComponentLocation()).GetSafeNormal2D();
+		FaceDir = ToTarget.IsNearlyZero() ? FaceDir : ToTarget;
+	}
+
 	FVector Dir = WorldDirection.GetSafeNormal2D();
-	const bool bBackstep = Dir.IsNearlyZero();
+	bool bBackstep = Dir.IsNearlyZero();
 	if (bBackstep)
 	{
-		// No input: back-step away from where the camera looks.
-		Dir = -FallbackForward.GetSafeNormal2D();
+		Dir = -FaceDir;
+	}
+	else if (IsLockedOn() && LockedBackstepInputAngle > 0.f)
+	{
+		// Locked on and pulling away from the target: jump backward instead of turning around.
+		bBackstep = FVector::DotProduct(Dir, -FaceDir) >= FMath::Cos(FMath::DegreesToRadians(LockedBackstepInputAngle));
 	}
 	if (Dir.IsNearlyZero())
 	{
@@ -250,9 +310,7 @@ bool UHeavyMovementComponent::TryDash(FVector WorldDirection, FVector FallbackFo
 	}
 
 	DashDirection = Dir;
-	DashTimeRemaining = DashDuration;
 	bDashRecovering = false;
-	LastDashStartTime = GetWorld()->GetTimeSeconds();
 	SetThrusting(false);
 
 	// Locked on: a dash with input turns Heavy to look where it lunges, then it turns back to the target.
@@ -262,8 +320,38 @@ bool UHeavyMovementComponent::TryDash(FVector WorldDirection, FVector FallbackFo
 	{
 		HoldDashFacing(LockedDashFacingTime);
 	}
-	OnDashStarted.Broadcast();
+
+	if (bBackstep)
+	{
+		// Facing elsewhere: turn first, PhysHover starts the lunge when the turn time is up.
+		BackstepFaceDirection = FaceDir;
+		const float Angle = FMath::Abs(FMath::FindDeltaAngleDegrees(UpdatedComponent->GetComponentRotation().Yaw, FaceDir.Rotation().Yaw));
+		if (Angle > BackstepTurnMinAngle && BackstepTurnTime > 0.f)
+		{
+			BackstepTurnRemaining = BackstepTurnTime * Angle / 180.f;
+			return true;
+		}
+	}
+	BeginDashLunge();
 	return true;
+}
+
+void UHeavyMovementComponent::BeginDashLunge()
+{
+	BackstepTurnRemaining = 0.f;
+	DashTimeRemaining = DashDuration;
+	LastDashStartTime = GetWorld()->GetTimeSeconds();
+
+	// Back-step hop: leave the hover spring and arc back down under gravity (no OnLiftoff, so no jump clip).
+	if (bLastDashWasBackstep && BackstepHopSpeed > 0.f && (bHoverGrounded || bBackstepHopInAir))
+	{
+		Velocity.Z = BackstepHopSpeed;
+		bInLiftoff = true;
+		bHoverGrounded = false;
+		GroundedTime = 0.f;
+		bBackstepHopping = true;
+	}
+	OnDashStarted.Broadcast();
 }
 
 float UHeavyMovementComponent::GetMaxBrakingDeceleration() const
@@ -370,10 +458,23 @@ void UHeavyMovementComponent::PhysHover(float DeltaTime, int32 Iterations)
 		if (bGrounded)
 		{
 			AirDashesUsed = 0;
+			bBackstepHopping = false;
+		}
+
+		// Back-step turn: Heavy brakes and turns in place, then the lunge starts.
+		const bool bTurningThisStep = IsBackstepTurning();
+		if (bTurningThisStep)
+		{
+			BackstepTurnRemaining -= Step;
+			if (BackstepTurnRemaining <= 0.f)
+			{
+				BeginDashLunge();
+			}
 		}
 
 		// Dash timer.
 		const bool bDashingThisStep = DashTimeRemaining > 0.f;
+		const bool bTurnOnlyThisStep = bTurningThisStep && !bDashingThisStep;
 		if (bDashingThisStep)
 		{
 			DashTimeRemaining -= Step;
@@ -387,7 +488,7 @@ void UHeavyMovementComponent::PhysHover(float DeltaTime, int32 Iterations)
 
 		// Thrust: holding jump in the air with fuel left, once Heavy is no longer rising faster than the climb speed.
 		// Suspended during a dash (the dash holds altitude on its own).
-		const bool bCanThrust = !bGrounded && bThrustHeld && Fuel > 0.f && !bDashingThisStep;
+		const bool bCanThrust = !bGrounded && bThrustHeld && Fuel > 0.f && !bDashingThisStep && !bTurnOnlyThisStep;
 		SetThrusting(bCanThrust && (bIsThrusting || Velocity.Z <= ThrustClimbSpeed));
 
 		// --- Horizontal: accelerate toward camera-relative input with some inertia ---
@@ -412,7 +513,7 @@ void UHeavyMovementComponent::PhysHover(float DeltaTime, int32 Iterations)
 
 		FVector DesiredVelocity = FVector::ZeroVector;
 		float Rate = HoverBrakingDeceleration;
-		if (!InputDir.IsNearlyZero())
+		if (!InputDir.IsNearlyZero() && !bTurnOnlyThisStep)
 		{
 			DesiredVelocity = InputDir * GetCurrentMaxHoverSpeed() * FMath::Clamp(AnalogInputModifier, 0.f, 1.f);
 			Rate = GetCurrentHoverAcceleration();
@@ -433,7 +534,11 @@ void UHeavyMovementComponent::PhysHover(float DeltaTime, int32 Iterations)
 
 		// --- Vertical: spring/damper toward hover height, gravity when nothing is below ---
 		float VerticalSpeed = Velocity.Z;
-		if (bDashingThisStep && !bGrounded)
+		if (bBackstepHopping && !bHoverGrounded && !bIsThrusting) // Live flag: the lunge may start mid-step.
+		{
+			VerticalSpeed = FMath::Max(VerticalSpeed + GetGravityZ() * BackstepHopGravityScale * Step, -GetPhysicsVolume()->TerminalVelocity);
+		}
+		else if ((bDashingThisStep || bTurnOnlyThisStep) && !bGrounded && !bBackstepHopping)
 		{
 			// Air dash holds altitude.
 			VerticalSpeed = 0.f;

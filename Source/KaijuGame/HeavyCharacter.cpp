@@ -378,7 +378,7 @@ void AHeavyCharacter::BoostPressed()
 	BoostPressTime = GetWorld()->GetTimeSeconds();
 	if (HeavyMovement)
 	{
-		HeavyMovement->SetSprinting(true);
+		HeavyMovement->SetSprinting(true, DashTapMaxDuration); // Might still be a dash tap.
 	}
 }
 
@@ -454,6 +454,27 @@ void AHeavyCharacter::Tick(float DeltaSeconds)
 	UpdateCameraFOV(DeltaSeconds);
 	UpdateThrusters();
 	UpdateWingBeams(DeltaSeconds);
+
+	if (IsFireBlockedByMovement())
+	{
+		LastFireBlockedTime = GetWorld()->GetTimeSeconds();
+	}
+}
+
+bool AHeavyCharacter::IsFireBlockedByMovement() const
+{
+	if (!HeavyMovement || HeavyMovement->IsSprinting() || HeavyMovement->IsDashing())
+	{
+		return true;
+	}
+	const UHeavyAnimInstance* Anim = GetMesh() ? Cast<UHeavyAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr;
+	return Anim && Anim->IsPlayingDashAnim();
+}
+
+bool AHeavyCharacter::CanFire() const
+{
+	const UWorld* World = GetWorld();
+	return World && !IsFireBlockedByMovement() && World->GetTimeSeconds() - LastFireBlockedTime >= FireResumeDelay;
 }
 
 void AHeavyCharacter::InitWingBeams()

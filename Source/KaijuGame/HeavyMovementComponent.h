@@ -179,13 +179,48 @@ public:
 
 	/** True while liftoff is blocked by a recent dash. */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Dash")
-	bool IsDashJumpLocked() const { return GetTimeSinceDashStart() < DashJumpLockout; }
+	bool IsDashJumpLocked() const { return IsBackstepTurning() || GetTimeSinceDashStart() < DashJumpLockout; }
 
 	/** True while turning is limited by a recent dash. */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Dash")
 	bool IsDashRotationLocked() const { return GetTimeSinceDashStart() < DashDuration + DashRotationLockExtraTime; }
 
-	/** True if the last dash had no movement input (the back-step away from the camera / target). */
+	// Back-step: a dash with no input (or, locked on, with input pointing away from the target). Heavy jumps backward
+	// while facing where the camera looks, or the target. If it faces elsewhere it first turns, then dashes.
+
+	/** Time a full 180 degree turn takes before a back-step (s). Smaller turns take proportionally less. 0.083 = 5 frames at 60 fps. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Dash|Backstep", meta = (ClampMin = "0", Units = "s"))
+	float BackstepTurnTime = 0.083f;
+
+	/** Upward speed of the small hop when a back-step starts on the ground (cm/s). 0 = no hop, Heavy slides back at hover height. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Dash|Backstep", meta = (ClampMin = "0", Units = "cm/s"))
+	float BackstepHopSpeed = 450.f;
+
+	/** Gravity multiplier during the hop. Higher = shorter, snappier hop (with the same peak, raise BackstepHopSpeed too). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Dash|Backstep", meta = (ClampMin = "0.1"))
+	float BackstepHopGravityScale = 1.f;
+
+	/** Also hop when the back-step starts in the air (otherwise an air back-step holds altitude like other air dashes). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Dash|Backstep")
+	bool bBackstepHopInAir = false;
+
+	/** True from the back-step hop until the hover catches Heavy again. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Dash")
+	bool IsBackstepHopping() const { return bBackstepHopping; }
+
+	/** Heavy dashes right away if it is already within this angle of the back-step facing (deg). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Dash|Backstep", meta = (ClampMin = "0", ClampMax = "180", Units = "deg"))
+	float BackstepTurnMinAngle = 15.f;
+
+	/** Locked on: input within this angle of straight away from the target back-steps instead of turning and lunging (deg). 0 = only without input. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Dash|Backstep", meta = (ClampMin = "0", ClampMax = "90", Units = "deg"))
+	float LockedBackstepInputAngle = 30.f;
+
+	/** True during the quick turn before a back-step. The dash itself (OnDashStarted) has not started yet. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Dash")
+	bool IsBackstepTurning() const { return BackstepTurnRemaining > 0.f; }
+
+	/** True if the last dash was a back-step (Heavy jumps backward, see above). */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Dash")
 	bool WasLastDashBackstep() const { return bLastDashWasBackstep; }
 
@@ -210,6 +245,18 @@ public:
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|LockOn", meta = (ClampMin = "0", Units = "s"))
 	float LockedDashFacingTime = 0.5f;
+
+	/** If true, sprinting while locked on turns Heavy to run where the input points; releasing sprint turns it back to the target. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|LockOn")
+	bool bLockedRunFacesInput = true;
+
+	/** Locked-on running: turn rate (deg/s) toward the movement input. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|LockOn", meta = (ClampMin = "0", Units = "deg"))
+	float LockedRunTurnRate = 900.f;
+
+	/** True while locked on and running: Heavy faces the movement input instead of the target. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|LockOn")
+	bool IsLockedRunning() const;
 
 	UFUNCTION(BlueprintCallable, Category = "Heavy|LockOn")
 	void SetLockOnTarget(AActor* NewTarget);
@@ -283,8 +330,9 @@ public:
 
 	// --- Sprint / liftoff / thrust API -----------------------------------------------------
 
+	/** LockedRunDelay: locked on, Heavy only turns into the run after this long (s), so a dash tap doesn't spin it. */
 	UFUNCTION(BlueprintCallable, Category = "Heavy|Sprint")
-	void SetSprinting(bool bNewSprinting) { bWantsToSprint = bNewSprinting; }
+	void SetSprinting(bool bNewSprinting, float LockedRunDelay = 0.f);
 
 	UFUNCTION(BlueprintPure, Category = "Heavy|Sprint")
 	bool IsSprinting() const { return bWantsToSprint; }
@@ -322,7 +370,7 @@ public:
 	bool TryDash(FVector WorldDirection, FVector FallbackForward);
 
 	UFUNCTION(BlueprintPure, Category = "Heavy|Dash")
-	bool IsDashing() const { return DashTimeRemaining > 0.f; }
+	bool IsDashing() const { return DashTimeRemaining > 0.f || IsBackstepTurning(); }
 
 	/** World-space direction of the current / most recent dash (flat, normalised). */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Dash")
@@ -385,6 +433,12 @@ protected:
 	/** Seconds since the last dash started (huge if never dashed). */
 	float GetTimeSinceDashStart() const;
 
+	/** Starts the dash movement along DashDirection and broadcasts OnDashStarted. */
+	void BeginDashLunge();
+
+	/** True while a back-step (turn, lunge, or the rest of its animation) controls the facing. */
+	bool IsBackstepFacing() const { return bLastDashWasBackstep && (IsDashing() || IsHoldingDashFacing()); }
+
 private:
 	bool bHoverGrounded = false;
 	float HoverGroundDistance = -1.f;
@@ -409,4 +463,9 @@ private:
 	TWeakObjectPtr<AActor> LockOnTarget;
 	FVector LockOnFocusLocation = FVector::ZeroVector;
 	double DashFacingEndTime = -1.0e9;
+	double LockedRunStartTime = -1.0e9;
+
+	FVector BackstepFaceDirection = FVector::ZeroVector;
+	float BackstepTurnRemaining = 0.f;
+	bool bBackstepHopping = false;
 };

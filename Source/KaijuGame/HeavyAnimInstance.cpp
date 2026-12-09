@@ -97,9 +97,11 @@ void UHeavyAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		StrafeY = TargetStrafeY;
 	}
 
+	// Running while locked on faces the input, so it uses the normal run instead of the strafe set.
+	const float TargetLockOnAlpha = (bIsLockedOn && !HeavyMovement->IsLockedRunning()) ? 1.f : 0.f;
 	LockOnAlpha = LockOnBlendSpeed > 0.f
-		? FMath::FInterpTo(LockOnAlpha, bIsLockedOn ? 1.f : 0.f, DeltaSeconds, LockOnBlendSpeed)
-		: (bIsLockedOn ? 1.f : 0.f);
+		? FMath::FInterpTo(LockOnAlpha, TargetLockOnAlpha, DeltaSeconds, LockOnBlendSpeed)
+		: TargetLockOnAlpha;
 	StrafeAlpha = LockOnAlpha * (1.f - FMath::Clamp(FMath::Abs(AirAlpha), 0.f, 1.f));
 
 	UpdateSteerLean(DeltaSeconds);
@@ -112,9 +114,10 @@ void UHeavyAnimInstance::UpdateSteerLean(float DeltaSeconds)
 	const FVector InputAccel = HeavyMovement->GetCurrentAcceleration();
 	const float InputStrength = FMath::Clamp(InputAccel.Size2D() / FMath::Max(1.f, HeavyMovement->GetMaxAcceleration()), 0.f, 1.f);
 
-	// Locked on (and not mid locked-dash): the head and chest lead toward the target instead of the input,
+	// Locked on (and not mid locked-dash or running): the head and chest lead toward the target instead of the input,
 	// since input only strafes.
-	const bool bTrackTarget = bIsLockedOn && !HeavyMovement->IsHoldingDashFacing() && HeavyMovement->GetLockOnTarget();
+	const bool bTrackTarget = bIsLockedOn && !HeavyMovement->IsHoldingDashFacing() && !HeavyMovement->IsLockedRunning()
+		&& HeavyMovement->GetLockOnTarget();
 	FVector LookDir = FVector::ZeroVector;
 	if (bTrackTarget)
 	{
@@ -136,7 +139,9 @@ void UHeavyAnimInstance::UpdateSteerLean(float DeltaSeconds)
 	FRotator TargetSpine = FRotator::ZeroRotator;
 	FRotator TargetHead = FRotator::ZeroRotator;
 
-	if (bEnableSteerLean)
+	// The back-step is a full flip: a chest/head twist on top of it would point the wrong way while upside down.
+	const bool bFlipping = HeavyMovement->WasLastDashBackstep() && IsPlayingDashAnim();
+	if (bEnableSteerLean && !bFlipping)
 	{
 		// Beyond 90 degrees (steering backwards) twisting further looks broken; cap the look-ahead there.
 		const float Steer = FMath::Clamp(TargetSteer, -90.f, 90.f);
@@ -197,12 +202,26 @@ bool UHeavyAnimInstance::IsPlayingJumpAnim() const
 	return JumpMontage.IsValid() && Montage_IsPlaying(JumpMontage.Get());
 }
 
+bool UHeavyAnimInstance::IsPlayingDashAnim() const
+{
+	return DashMontage.IsValid() && Montage_IsPlaying(DashMontage.Get());
+}
+
 void UHeavyAnimInstance::HandleDashStarted()
 {
 	if (!OwnerCharacter || !HeavyMovement)
 	{
 		return;
 	}
+	if (HeavyMovement->WasLastDashBackstep() && BackwardDashAnim)
+	{
+		// Keep the facing until the flip (minus its blend-out) is done, so held input can't spin Heavy mid-air.
+		const float Rate = FMath::Max(BackwardDashAnimPlayRate, 0.05f);
+		HeavyMovement->HoldDashFacing(FMath::Max(0.f, BackwardDashAnim->GetPlayLength() / Rate - OneShotBlendOut));
+		DashMontage = PlayOneShot(BackwardDashAnim, BackwardDashAnimPlayRate);
+		return;
+	}
+
 	// Locked on with input: Heavy snaps to face the dash direction, so the forward dash always fits. Keep facing it
 	// until the clip (minus its blend-out) is done, then the movement component turns Heavy back to the target.
 	if (HeavyMovement->IsLockedOn() && !HeavyMovement->WasLastDashBackstep())
@@ -211,7 +230,7 @@ void UHeavyAnimInstance::HandleDashStarted()
 		{
 			const float Rate = FMath::Max(ForwardDashAnimPlayRate, 0.05f);
 			HeavyMovement->HoldDashFacing(FMath::Max(0.f, ForwardDashAnim->GetPlayLength() / Rate - OneShotBlendOut));
-			PlayOneShot(ForwardDashAnim, ForwardDashAnimPlayRate);
+			DashMontage = PlayOneShot(ForwardDashAnim, ForwardDashAnimPlayRate);
 		}
 		return;
 	}
@@ -219,18 +238,19 @@ void UHeavyAnimInstance::HandleDashStarted()
 	const FVector Facing = OwnerCharacter->GetActorForwardVector().GetSafeNormal2D();
 	if (FVector::DotProduct(Facing, HeavyMovement->GetDashDirection()) >= ForwardDashMinDot)
 	{
-		PlayOneShot(ForwardDashAnim, ForwardDashAnimPlayRate);
+		DashMontage = PlayOneShot(ForwardDashAnim, ForwardDashAnimPlayRate);
 	}
 	else
 	{
-		// Side/back dash: no clip yet (comes with lock-on). Cut any jump/landing one-shot so the run pose shows.
+		// Dash that doesn't match Heavy's facing: no clip. Cut any jump/landing one-shot so the run pose shows.
 		StopSlotAnimation(OneShotBlendOut, OneShotSlotName);
 	}
 }
 
 void UHeavyAnimInstance::HandleHoverLanded()
 {
-	if (-LastAirVerticalSpeed >= MinLandingImpactSpeed)
+	// Don't cut a dash clip short (the back-step hop lands mid-flip).
+	if (-LastAirVerticalSpeed >= MinLandingImpactSpeed && !IsPlayingDashAnim())
 	{
 		PlayOneShot(LandingAnim, LandingAnimPlayRate);
 	}
