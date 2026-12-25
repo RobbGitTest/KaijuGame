@@ -39,6 +39,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim", meta = (ClampMin = "0"))
 	float LocomotionInterpSpeed = 8.f;
 
+	/** Used instead of LocomotionInterpSpeed while speeding up into a run, so the run pose snaps in with the burst. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim", meta = (ClampMin = "0"))
+	float RunStartInterpSpeed = 25.f;
+
 	/** Below this horizontal speed (cm/s) Heavy counts as standing still. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim", meta = (ClampMin = "0", Units = "cm/s"))
 	float IdleSpeedThreshold = 20.f;
@@ -99,6 +103,10 @@ public:
 	/** Dash counts as "forward" when the cosine between dash direction and facing is at least this (0.5 = within 60 deg). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|OneShots", meta = (ClampMin = "-1", ClampMax = "1"))
 	float ForwardDashMinDot = 0.5f;
+
+	/** When a run with a burst or sharp turn follows a forward dash, blend its clip out into the run instead of playing it to the end. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|OneShots")
+	bool bRunCutsForwardDashAnim = true;
 
 	/** Played on a back-step (Heavy jumps backward, facing the camera's view direction or the lock-on target). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|OneShots")
@@ -253,6 +261,9 @@ protected:
 
 	UFUNCTION()
 	void HandleHoverLanded();
+
+	UFUNCTION()
+	void HandleRunKick();
 
 private:
 	void UpdateSteerLean(float DeltaSeconds);

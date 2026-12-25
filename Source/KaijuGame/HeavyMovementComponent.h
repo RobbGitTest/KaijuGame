@@ -74,6 +74,42 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint", meta = (ClampMin = "0"))
 	float SprintAcceleration = 3000.f;
 
+	/**
+	 * Grip while running: acceleration used to swing the velocity toward new input (cm/s^2). Higher = sharper turns, less
+	 * slide. A 90 degree turn at run speed takes about 2800 / this seconds. Going straight still uses SprintAcceleration.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint", meta = (ClampMin = "0"))
+	float SprintTurnAcceleration = 12000.f;
+
+	/** How fast Heavy's body turns toward the input while running, when not locked on (deg/s). Never slower than RotationRate. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint", meta = (ClampMin = "0"))
+	float SprintTurnRate = 720.f;
+
+	/**
+	 * Running only works over ground. On: jumping or dropping out of a run keeps that speed until landing (it can be lost
+	 * but not gained; an air dash ends it). Off: speed above MaxHoverSpeed bleeds off in the air.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint")
+	bool bKeepSprintMomentumInAir = true;
+
+	// Run burst: starting a run on the ground kicks Heavy above run speed for a moment, then it settles to SprintSpeed.
+
+	/** How long the kick lasts (s). 0 = no burst, Heavy just accelerates with SprintAcceleration. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint|Burst", meta = (ClampMin = "0", Units = "s"))
+	float SprintBurstTime = 0.2f;
+
+	/** Speed the kick aims for (cm/s). Above SprintSpeed = a visible surge; equal to it = just a very fast start. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint|Burst", meta = (ClampMin = "0", Units = "cm/s"))
+	float SprintBurstSpeed = 2600.f;
+
+	/** Acceleration during the kick (cm/s^2). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint|Burst", meta = (ClampMin = "0"))
+	float SprintBurstAcceleration = 20000.f;
+
+	/** Turn rate toward the input when a run starts, until Heavy faces it (not locked on; deg/s). After a dash this waits for the dash to finish. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint|Burst", meta = (ClampMin = "0"))
+	float SprintBurstTurnRate = 900.f;
+
 	// --- Liftoff (jump) --------------------------------------------------------------------
 
 	/** Upward speed given by the liftoff (cm/s). Peak height is roughly v^2 / (2 * gravity). */
@@ -109,28 +145,50 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Thrust", meta = (ClampMin = "0", ClampMax = "1"))
 	float ThrustAirControl = 0.6f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Thrust", meta = (ClampMin = "1"))
+	// --- Fuel: shared by every move that burns the red flame --------------------------------
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "1"))
 	float MaxFuel = 100.f;
 
-	/** Fuel spent per second of thrust. MaxFuel / this = seconds of hover from a full tank. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Thrust", meta = (ClampMin = "0"))
+	/** Fuel spent per second of air thrust. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0"))
 	float FuelDrainPerSecond = 25.f;
 
-	/** Fuel regained per second while grounded. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Thrust", meta = (ClampMin = "0"))
-	float FuelRechargePerSecond = 40.f;
+	/** Fuel spent per second of running. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0"))
+	float SprintFuelPerSecond = 12.f;
 
-	/** Seconds on the ground before the fast ground recharge kicks in (the air rate applies until then). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Thrust", meta = (ClampMin = "0", Units = "s"))
+	/** Fuel spent by a dash. Any fuel left is enough to dash, but emptying the tank causes exhaustion. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0"))
+	float DashFuelCost = 25.f;
+
+	/** Fuel spent by a liftoff. Heavy can still jump when exhausted: free, and with the blue flame. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0"))
+	float LiftoffFuelCost = 10.f;
+
+	/** Fuel regained per second while grounded. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0"))
+	float FuelRechargePerSecond = 80.f;
+
+	/** Seconds after the last fuel use before the ground recharge starts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0", Units = "s"))
 	float FuelRechargeDelay = 0.4f;
 
-	/** Fuel regained per second while airborne and not thrusting (falling, rising after liftoff, dashing). */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Thrust", meta = (ClampMin = "0"))
-	float FuelAirRechargePerSecond = 8.f;
+	/** Fuel regained per second in the air. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0"))
+	float FuelAirRechargePerSecond = 15.f;
 
-	/** Seconds after thrust stops before the air recharge starts. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Thrust", meta = (ClampMin = "0", Units = "s"))
+	/** Seconds after the last fuel use before the air recharge starts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0", Units = "s"))
 	float FuelAirRechargeDelay = 0.5f;
+
+	/** Seconds before any recharge starts after emptying the tank (replaces the shorter delays above). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0", Units = "s"))
+	float FuelExhaustedDelay = 0.8f;
+
+	/** Exhaustion ends once the tank is back to this fraction. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0", ClampMax = "1"))
+	float FuelExhaustedRecovery = 0.3f;
 
 	// --- Dash ------------------------------------------------------------------------------
 
@@ -150,13 +208,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Dash", meta = (ClampMin = "0", Units = "s"))
 	float DashCooldown = 0.6f;
 
+	/** Same, between two air dashes without landing (s). Longer, so each dash animation can read. Never shorter than DashCooldown. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Dash", meta = (ClampMin = "0", Units = "s"))
+	float AirDashCooldown = 0.8f;
+
 	/** Allow dashing while airborne. During an air dash gravity is paused (altitude is held). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Dash")
 	bool bAllowAirDash = true;
 
-	/** Air dashes allowed before touching the ground again. 0 = unlimited (cooldown only). */
+	/** Air dashes allowed before touching the ground again. 0 = unlimited (only fuel and the cooldown limit it). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Dash", meta = (ClampMin = "0", EditCondition = "bAllowAirDash"))
-	int32 MaxAirDashes = 1;
+	int32 MaxAirDashes = 0;
 
 	/**
 	 * Invulnerability window from the start of the dash (s). Not used by anything yet:
@@ -219,6 +281,10 @@ public:
 	/** True during the quick turn before a back-step. The dash itself (OnDashStarted) has not started yet. */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Dash")
 	bool IsBackstepTurning() const { return BackstepTurnRemaining > 0.f; }
+
+	/** True while a free (not locked on) dash snaps Heavy to face where it lunges, so the forward dash clip always fits. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Dash")
+	bool IsFacingDash() const { return bFaceDash && !IsLockedOn() && IsDashRotationLocked(); }
 
 	/** True if the last dash was a back-step (Heavy jumps backward, see above). */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Dash")
@@ -334,8 +400,33 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Heavy|Sprint")
 	void SetSprinting(bool bNewSprinting, float LockedRunDelay = 0.f);
 
+	/** True while sprint is held, even if it gives no speed right now (see IsSprintActive). */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Sprint")
 	bool IsSprinting() const { return bWantsToSprint; }
+
+	/** True while sprint is held and Heavy can run: hovering over ground, with fuel. Never in the air. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Sprint")
+	bool IsSprintActive() const;
+
+	/** True while Heavy is actually running: IsSprintActive with movement input, and not dashing. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Sprint")
+	bool IsRunning() const;
+
+	/** True during the kick at the start of a run. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Sprint")
+	bool IsSprintBursting() const { return SprintBurstRemaining > 0.f; }
+
+	/** Fired when a run starts with a burst or a sharp turn. After a dash, that is once the dash has finished. */
+	UPROPERTY(BlueprintAssignable, Category = "Heavy|Events")
+	FHeavyMovementEvent OnRunKick;
+
+	/** True while a move burns fuel: running, dashing, thrusting or rising from a fuelled liftoff. Matches the red flame. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Fuel")
+	bool IsBurningFuel() const { return bBurningFuel; }
+
+	/** True from running the tank dry until it has refilled to FuelExhaustedRecovery. No running, dashing or thrusting. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Fuel")
+	bool IsFuelExhausted() const { return bFuelExhausted; }
 
 	/** Launches Heavy if it is hover-grounded. Returns true if the liftoff happened. */
 	UFUNCTION(BlueprintCallable, Category = "Heavy|Liftoff")
@@ -424,11 +515,19 @@ protected:
 	/** Sweeps down for ground; fills HoverGroundDistance and returns true if hoverable ground is in reach. */
 	bool TraceHoverGround(float& OutGroundZ);
 
-	float GetCurrentMaxHoverSpeed() const { return (bWantsToSprint ? SprintSpeed : MaxHoverSpeed) * (IsLockedOn() ? LockOnSpeedScale : 1.f); }
-	float GetCurrentHoverAcceleration() const { return bWantsToSprint ? SprintAcceleration : HoverAcceleration; }
+	float GetCurrentMaxHoverSpeed() const;
+	float GetCurrentHoverAcceleration() const { return IsSprintActive() ? SprintAcceleration : HoverAcceleration; }
+
+	/** Starts and times the kick at the start of a run. */
+	void UpdateSprintBurst(float DeltaTime);
 
 	void SetThrusting(bool bNewThrusting);
 	void UpdateFuel(float DeltaTime);
+	void SpendFuel(float Amount);
+	bool CanUseFuel() const { return Fuel > 0.f && !bFuelExhausted; }
+
+	/** Remembers the run speed when Heavy leaves the ground (see bKeepSprintMomentumInAir). Call while still grounded. */
+	void CaptureAirMomentum(float HorizontalSpeed);
 
 	/** Seconds since the last dash started (huge if never dashed). */
 	float GetTimeSinceDashStart() const;
@@ -444,20 +543,28 @@ private:
 	float HoverGroundDistance = -1.f;
 
 	bool bWantsToSprint = false;
+	bool bSprintBurstPending = false;
+	bool bRunStartTurning = false;
+	float SprintBurstRemaining = 0.f;
 	bool bThrustHeld = false;
 	bool bIsThrusting = false;
 	bool bInLiftoff = false;
 
 	float Fuel = 100.f;
-	float GroundedTime = 0.f;
-	float TimeSinceThrust = 0.f;
+	float TimeSinceFuelUse = 0.f;
 	bool bFuelRecharging = false;
+	bool bFuelExhausted = false;
+	bool bBurningFuel = false;
+	bool bLiftoffFueled = false;
+	bool bSprintNeedsRepress = false;
+	float AirMomentumSpeed = 0.f;
 
 	FVector DashDirection = FVector::ZeroVector;
 	float DashTimeRemaining = 0.f;
 	bool bDashRecovering = false;
 	double LastDashStartTime = -1.0e9;
 	int32 AirDashesUsed = 0;
+	bool bFaceDash = false;
 	bool bLastDashWasBackstep = false;
 
 	TWeakObjectPtr<AActor> LockOnTarget;

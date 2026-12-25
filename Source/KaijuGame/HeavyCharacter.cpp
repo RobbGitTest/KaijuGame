@@ -11,6 +11,7 @@
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "HealthComponent.h"
 #include "HeavyAnimInstance.h"
 #include "HeavyHUDWidget.h"
 #include "HeavyMovementComponent.h"
@@ -26,6 +27,7 @@ AHeavyCharacter::AHeavyCharacter(const FObjectInitializer& ObjectInitializer)
 	PrimaryActorTick.bCanEverTick = true;
 
 	HeavyMovement = Cast<UHeavyMovementComponent>(GetCharacterMovement());
+	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 
 	// Capsule sized to the Heavy_Base mesh (~240 wide, ~230 tall). The capsule floats HoverHeight above the ground.
 	GetCapsuleComponent()->InitCapsuleSize(80.f, 115.f);
@@ -58,6 +60,14 @@ AHeavyCharacter::AHeavyCharacter(const FObjectInitializer& ObjectInitializer)
 	FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 	FollowCamera->bUsePawnControlRotation = false;
 	FollowCamera->SetFieldOfView(90.f);
+}
+
+void AHeavyCharacter::HeavyDamage(float Amount)
+{
+	if (Health)
+	{
+		Health->ChangeHealth(-Amount);
+	}
 }
 
 void AHeavyCharacter::BeginPlay()
@@ -463,7 +473,7 @@ void AHeavyCharacter::Tick(float DeltaSeconds)
 
 bool AHeavyCharacter::IsFireBlockedByMovement() const
 {
-	if (!HeavyMovement || HeavyMovement->IsSprinting() || HeavyMovement->IsDashing())
+	if (!HeavyMovement || HeavyMovement->IsRunning() || HeavyMovement->IsDashing())
 	{
 		return true;
 	}
@@ -508,7 +518,7 @@ void AHeavyCharacter::UpdateWingBeams(float DeltaSeconds)
 	}
 
 	const bool bDashTrigger = bWingBeamsOnDash && HeavyMovement->IsDashing();
-	const bool bSprintTrigger = bWingBeamsOnSprint && HeavyMovement->IsSprinting()
+	const bool bSprintTrigger = bWingBeamsOnSprint && HeavyMovement->IsSprintActive()
 		&& GetVelocity().Size2D() > WingBeamMinSprintSpeed;
 
 	bool bJumpTrigger = false;
@@ -602,14 +612,8 @@ void AHeavyCharacter::UpdateThrusters()
 		return;
 	}
 
-	const FVector Velocity = GetVelocity();
-	const bool bSprintingAtSpeed = HeavyMovement->IsSprinting() && Velocity.Size2D() > SprintHotMinSpeed;
-	// IsInLiftoff() stays true until landing; only the rising part of the jump counts as firing.
-	const bool bLiftingOff = HeavyMovement->IsInLiftoff() && Velocity.Z > 0.f;
-	const bool bAirThrust = HeavyMovement->IsThrusting();
-	const bool bDashing = HeavyMovement->IsDashing();
-
-	const bool bHot = bSprintingAtSpeed || bLiftingOff || bAirThrust || bDashing;
+	// Red flame = burning fuel, always.
+	const bool bHot = HeavyMovement->IsBurningFuel();
 	if (bHot != bThrustersHot)
 	{
 		bThrustersHot = bHot;
@@ -639,8 +643,9 @@ void AHeavyCharacter::UpdateCameraFOV(float DeltaSeconds)
 	{
 		return;
 	}
-	// Widen only once actually moving faster than normal top speed, so a tap or standing sprint does nothing.
-	const bool bFastSprint = HeavyMovement->IsSprinting() && GetVelocity().Size2D() > HeavyMovement->MaxHoverSpeed * 0.9f;
+	// Running only: the button must be held longer than a dash tap, Heavy must be moving fast, and a dash never widens it.
+	const bool bHeldPastTap = BoostPressTime >= 0.f && GetWorld()->GetTimeSeconds() - BoostPressTime > DashTapMaxDuration;
+	const bool bFastSprint = bHeldPastTap && !HeavyMovement->IsDashing() && HeavyMovement->IsSprintActive() && GetVelocity().Size2D() > HeavyMovement->MaxHoverSpeed * 0.9f;
 	const float TargetFOV = BaseFOV + (bFastSprint ? SprintFOVIncrease : 0.f);
 	FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetFOV, DeltaSeconds, FOVInterpSpeed));
 }

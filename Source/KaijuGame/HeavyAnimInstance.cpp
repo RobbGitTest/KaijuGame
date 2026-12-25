@@ -19,6 +19,7 @@ void UHeavyAnimInstance::NativeInitializeAnimation()
 		HeavyMovement->OnLiftoff.AddUniqueDynamic(this, &UHeavyAnimInstance::HandleLiftoff);
 		HeavyMovement->OnDashStarted.AddUniqueDynamic(this, &UHeavyAnimInstance::HandleDashStarted);
 		HeavyMovement->OnHoverLanded.AddUniqueDynamic(this, &UHeavyAnimInstance::HandleHoverLanded);
+		HeavyMovement->OnRunKick.AddUniqueDynamic(this, &UHeavyAnimInstance::HandleRunKick);
 	}
 }
 
@@ -62,8 +63,10 @@ void UHeavyAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 	TargetAlpha = FMath::Clamp(TargetAlpha, 0.f, MaxLocomotionAlpha);
 
+	const bool bStartingRun = HeavyMovement->IsSprintActive() && TargetAlpha > LocomotionAlpha;
+	const float LocomotionInterp = bStartingRun ? FMath::Max(LocomotionInterpSpeed, RunStartInterpSpeed) : LocomotionInterpSpeed;
 	LocomotionAlpha = LocomotionInterpSpeed > 0.f
-		? FMath::FInterpTo(LocomotionAlpha, TargetAlpha, DeltaSeconds, LocomotionInterpSpeed)
+		? FMath::FInterpTo(LocomotionAlpha, TargetAlpha, DeltaSeconds, LocomotionInterp)
 		: TargetAlpha;
 
 	// Air axis: thrusting (or, optionally, rising) -> +1, otherwise in the air -> -1, grounded (or an air dash lunge) -> 0.
@@ -236,13 +239,22 @@ void UHeavyAnimInstance::HandleDashStarted()
 	}
 
 	const FVector Facing = OwnerCharacter->GetActorForwardVector().GetSafeNormal2D();
-	if (FVector::DotProduct(Facing, HeavyMovement->GetDashDirection()) >= ForwardDashMinDot)
+	if (HeavyMovement->IsFacingDash() // Turning into it right now.
+		|| FVector::DotProduct(Facing, HeavyMovement->GetDashDirection()) >= ForwardDashMinDot)
 	{
 		DashMontage = PlayOneShot(ForwardDashAnim, ForwardDashAnimPlayRate);
 	}
 	else
 	{
 		// Dash that doesn't match Heavy's facing: no clip. Cut any jump/landing one-shot so the run pose shows.
+		StopSlotAnimation(OneShotBlendOut, OneShotSlotName);
+	}
+}
+
+void UHeavyAnimInstance::HandleRunKick()
+{
+	if (bRunCutsForwardDashAnim && HeavyMovement && !HeavyMovement->WasLastDashBackstep() && IsPlayingDashAnim())
+	{
 		StopSlotAnimation(OneShotBlendOut, OneShotSlotName);
 	}
 }

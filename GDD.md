@@ -1,6 +1,6 @@
 # KaijuGame: Game Design Document
 
-> Status: v0.4 (lock-on running and dashing; no firing while running or dashing). Items marked **[TUNE]** are starting values to adjust by feel.
+> Status: v0.5 (shared fuel for running, jumping, thrusting and dashing; run burst; back-step turn and hop). Items marked **[TUNE]** are starting values to adjust by feel.
 > Items marked **[OPEN]** are undecided. Claude should ask before assuming.
 
 ## 1. Vision
@@ -49,7 +49,7 @@ sprinting, jet jumping and thrusting, dashing, shooting and particle effects.
 | Theme | Lightning / electricity |
 | Movement | Grounded hover, sprint, liftoff jump with fuel thrust, dash evade |
 | Weapons | Lightning machine gun, charged shot, lightning sword special |
-| Defense | Health bar only (no shield or armor) |
+| Defense | Health bar only, 100 hit points (no shield or armor) |
 
 Existing assets: a `_Dev` folder contains the Heavy character with a material and some particles.
 Only one playable character for now.
@@ -57,7 +57,7 @@ Only one playable character for now.
 ## 6. Camera
 
 - **Third-person chase camera**, set further back to show the mech's size and kaiju scale.
-- Spring arm with light camera lag; slight FOV increase while sprinting at speed.
+- Spring arm with light camera lag; clear FOV increase while running at speed (not while dashing).
 - Aim reticle at screen center when free-aiming; shot direction is derived from the camera.
 - In lock-on, the camera frames both Heavy and the target. **[OPEN]**: exact framing.
 
@@ -90,11 +90,11 @@ relative to the camera.
 **Lock-on movement:** when locked to a target, Heavy faces the target and **strafes
 around it**. Movement input moves Heavy relative to the target (left/right orbits, forward/back
 closes and opens distance). Two actions break the facing while the lock and camera stay on the target:
-- **Running (hold sprint with a direction):** Heavy turns to face the movement input and runs that way.
-  Releasing sprint turns it back to the target.
+- **Running (hold sprint with a direction, on the ground):** Heavy turns to face the movement input and
+  runs that way. Releasing sprint or leaving the ground turns it back to the target.
 - **Dashing with a direction:** Heavy quickly turns to the dash direction, lunges, then turns back to the
   target when the dash animation ends (or goes straight into a run if sprint is held). A dash with no
-  direction is a back-step that keeps facing the target.
+  direction, or pointing away from the target, is a back-step that keeps facing the target.
 
 Switching between schemes should be smooth. The mech rotates, not snaps.
 
@@ -104,14 +104,20 @@ Switching between schemes should be smooth. The mech rotates, not snaps.
 - Responsive acceleration with a little inertia and drift on direction changes (Armored Core-style).
 - Visual banking into turns and pitching with acceleration.
 
-### 8.3 Sprint
-- **Hold** Left Shift / B to sprint: a higher top speed and acceleration while held.
-- Sprint is **free**: it uses no fuel or other resource, on the ground or in the air.
-- The camera FOV widens slightly once Heavy is actually moving at sprint speed.
+### 8.3 Sprint (running)
+- **Hold** Left Shift / B to run: a higher top speed and acceleration while held. Running **burns fuel**.
+- **Burst start:** a run begins with a sudden surge above run speed and a quick turn toward the input, then
+  settles to run speed.
+- **Sharp turns:** while running, Heavy grips and swings quickly into a new direction instead of sliding.
+- **Only on the ground:** Heavy can't start or continue running in the air. If sprint is held on landing, the
+  run starts then.
+- **Momentum:** jumping or dropping out of a run keeps its speed until landing. It can be lost but not gained,
+  and an air dash ends it.
+- The camera FOV widens clearly once Heavy is actually running at speed.
 
 ### 8.4 Liftoff jump and fuel thrust
 - **Liftoff (press Space / A while hovering):** a jet launch that propels Heavy upward and along the
-  current movement input (a horizontal push on top of the existing momentum). Liftoff is **free**.
+  current movement input (a horizontal push on top of the existing momentum). It costs a little **fuel**.
 - **Thrust (hold Space / A in the air):** once Heavy stops rising, the thrusters engage and carry it in
   a **gentle climb**, burning **fuel**. Releasing drops Heavy; pressing again in the air resumes thrust
   while fuel remains. Thrust also arrests a fall (e.g. after running off a ledge).
@@ -120,20 +126,30 @@ Switching between schemes should be smooth. The mech rotates, not snaps.
   A dust/shockwave effect on landing is planned (movement events already exist for it).
 
 ### 8.5 Fuel
-- A limited resource that **only thrust** consumes. Liftoff and sprint are free.
-- Recharges on its own whenever Heavy is **not thrusting**: **slowly in the air** (falling, rising after
-  liftoff, dashing) after a short delay, and **considerably faster once grounded**.
-- Shown on the HUD as a bar (turns red when low).
+- One shared resource that works like a **stamina bar** (Dark Souls, Breath of the Wild). **Running, dashing,
+  liftoff and thrust** all use it, which also limits dash spam.
+- **Red flame = burning fuel.** The thrusters are red exactly while a move uses fuel, and blue otherwise.
+- **Recharges quickly** a short moment after the last use: very fast on the ground, slower in the air.
+- Any fuel left is enough for one more dash or jump. **Emptying the tank exhausts Heavy:** no running,
+  dashing or thrusting until part of the bar is back, and the recharge starts later.
+- After exhaustion a held run doesn't restart by itself; sprint must be pressed again.
+- Heavy can **always jump**, even exhausted. That jump is free and keeps the blue flame.
+- Shown on the HUD as a bar (red when low; the bar and its background pulse red while exhausted).
 
 ### 8.6 Dash evade
 - Triggered by a **quick tap** of Left Shift / B (holding sprints instead). The dash fires on release
   of the tap, so the tap window is kept short.
-- A short, locked lunge at high speed in the **movement input direction**, or **backward** (away from
-  the camera's facing) with no input. Used to get out of telegraphed attacks.
-- The extra speed bleeds off into normal (or sprint) movement afterwards, so the dash flows into a slide.
-- **Air dash is enabled for testing** (may be disabled later): it holds altitude during the lunge and is
-  limited per airtime. Thrust pauses during a dash.
-- **Does not use fuel.** Limited by a short **cooldown**.
+- A short, locked lunge at high speed in the **movement input direction**. Heavy snaps to face it as the
+  dash starts. Used to get out of telegraphed attacks.
+- **Back-step (no input):** Heavy quickly turns to face where the camera looks (or the lock-on target), then
+  jumps backward with a flip and a **small hop**. In the air it holds altitude instead of hopping.
+- The extra speed bleeds off into normal movement afterwards, so the dash flows into a slide.
+- **Dash into run:** with sprint held, Heavy finishes the dash first, then turns quickly toward the input and
+  runs, with a burst if it changes direction.
+- **Air dash:** holds altitude during the lunge. There is no limit per airtime; fuel and a slightly
+  longer cooldown limit it.
+  Thrust pauses during a dash.
+- **Costs fuel** (see 8.5), with a short **cooldown** between dashes.
 - Invulnerability: a short window at the start of the dash is tracked, but nothing uses it until the
   health/damage system exists. **[OPEN]**: whether it should grant full invulnerability.
 
@@ -143,18 +159,26 @@ Switching between schemes should be smooth. The mech rotates, not snaps.
 | Max hover speed | 1200 cm/s |
 | Acceleration | 2400 cm/s² |
 | Sprint speed / acceleration | 2000 cm/s / 3000 cm/s² |
-| Sprint FOV increase | +8° |
+| Run burst | 2600 cm/s for 0.2 s, turning at 900 °/s |
+| Run turning | 12000 cm/s² toward new input, body turns at 720 °/s |
+| Sprint FOV increase | +16° |
 | Hover height | 120 cm |
 | Liftoff vertical speed | 1400 cm/s (≈ 650 cm peak) |
 | Liftoff horizontal push | 600 cm/s (max 2400 cm/s horizontal) |
 | Air control (falling / thrusting) | 0.4 / 0.6 |
 | Thrust climb speed | 250 cm/s |
-| Fuel | 100 units, drains 25/s (≈ 4 s of thrust) |
-| Fuel recharge | 40/s on the ground (after 0.4 s), 8/s in the air (0.5 s after thrust stops) |
+| Fuel tank | 100 units |
+| Fuel cost: run / thrust | 12/s (≈ 8 s) / 25/s (≈ 4 s) |
+| Fuel cost: jump / dash | 10 / 25 |
+| Fuel recharge | 80/s on the ground (0.4 s after the last use), 15/s in the air (after 0.5 s) |
+| Exhaustion | recharge starts after 0.8 s, ends at 30% fuel |
 | Dash | 3500 cm/s for 0.2 s (≈ 700 cm + slide), bleeds off at 7000 cm/s² |
-| Dash cooldown | 0.6 s from dash start |
+| Dash cooldown | 0.6 s from dash start (0.8 s between air dashes) |
+| Back-step turn | 0.083 s for 180° (5 frames at 60 fps) |
+| Back-step hop | 450 cm/s upward (≈ 70 cm peak) |
 | Dash tap window | released within 0.15 s |
-| Air dashes per airtime | 1 |
+| Air dashes per airtime | unlimited (fuel only) |
+| Heavy health | 100 hit points |
 | Dash invulnerability window (unused yet) | 0.15 s |
 | Lock-on turn rate (strafing / running / dashing) | 540 / 900 / 1800 °/s |
 | Firing resumes after a run or dash (see 9.6) | 0.3 s |
@@ -181,12 +205,14 @@ Switching between schemes should be smooth. The mech rotates, not snaps.
 - **Lock-on** to a target (see 8.1). Aim assist on gamepad **[OPEN]**.
 
 ### 9.5 Damage model
-- Player: **health bar only**. Damage should feel **punishing**: a few big hits are dangerous, with clear hit feedback (screen flash, shake, sound).
+- Player: **health bar only**, 100 hit points **[TUNE]**, shown on the HUD. Damage should feel **punishing**: a few big hits are dangerous, with clear hit feedback (screen flash, shake, sound).
 - Enemies: health values, with optional weak points on massive kaiju **[OPEN]**.
 
 ### 9.6 Firing restrictions
 Moving fast and attacking are a trade-off. These rules apply with or without lock-on:
-- Heavy **cannot fire while sprint is held**, or **during a dash and its animation**.
+- Heavy **cannot fire while running**, or **during a dash and its animation**.
+- Holding sprint only blocks firing while Heavy is really running. In the air, standing still or exhausted
+  (see 8.5), where sprint does nothing, Heavy can fire.
 - Firing becomes available again a short moment after the run or dash ends, so Heavy can turn back to the target.
 - **Machine gun:** if fire is still held at that point, it **resumes by itself**, with no new press.
 - **Charged shot:** running or dashing **cancels the charge**. The charge is lost, not fired or saved.

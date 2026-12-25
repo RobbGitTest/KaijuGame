@@ -68,6 +68,13 @@ bool UHeavyMovementComponent::TryLiftoff()
 		Horizontal = Horizontal.GetClampedToMaxSize(LiftoffMaxHorizontalSpeed);
 	}
 
+	CaptureAirMomentum(Horizontal.Size());
+	bLiftoffFueled = CanUseFuel();
+	if (bLiftoffFueled)
+	{
+		SpendFuel(LiftoffFuelCost);
+	}
+
 	Velocity = FVector(Horizontal.X, Horizontal.Y, LiftoffVerticalSpeed);
 	if (bLastDashWasBackstep)
 	{
@@ -75,7 +82,6 @@ bool UHeavyMovementComponent::TryLiftoff()
 	}
 	bInLiftoff = true;
 	bHoverGrounded = false;
-	GroundedTime = 0.f;
 	OnLiftoff.Broadcast();
 	return true;
 }
@@ -97,34 +103,47 @@ void UHeavyMovementComponent::SetThrusting(bool bNewThrusting)
 	}
 }
 
+void UHeavyMovementComponent::SpendFuel(float Amount)
+{
+	Fuel = FMath::Max(0.f, Fuel - Amount);
+	TimeSinceFuelUse = 0.f;
+	if (Fuel <= 0.f)
+	{
+		bFuelExhausted = true;
+		bSprintNeedsRepress = bWantsToSprint; // A held run doesn't restart by itself after exhaustion.
+	}
+}
+
 void UHeavyMovementComponent::UpdateFuel(float DeltaTime)
 {
-	GroundedTime = bHoverGrounded ? GroundedTime + DeltaTime : 0.f;
 	bFuelRecharging = false;
 
-	if (bIsThrusting)
+	const bool bRunning = IsRunning();
+	const bool bRising = bInLiftoff && bLiftoffFueled && Velocity.Z > 0.f;
+	bBurningFuel = bIsThrusting || bRunning || bRising || IsDashing();
+	if (bBurningFuel)
 	{
-		TimeSinceThrust = 0.f;
-		Fuel = FMath::Max(0.f, Fuel - FuelDrainPerSecond * DeltaTime);
+		// Dashes and liftoffs are paid up front; they only hold back the recharge here.
+		TimeSinceFuelUse = 0.f;
+		const float Drain = (bIsThrusting ? FuelDrainPerSecond : 0.f) + (bRunning ? SprintFuelPerSecond : 0.f);
+		if (Drain > 0.f)
+		{
+			SpendFuel(Drain * DeltaTime);
+		}
 		return;
 	}
-	TimeSinceThrust += DeltaTime;
+	TimeSinceFuelUse += DeltaTime;
 
-	// Fast recharge once settled on the ground; slow recharge any other time Heavy isn't thrusting.
-	float Rate = 0.f;
-	if (bHoverGrounded && GroundedTime >= FuelRechargeDelay)
-	{
-		Rate = FuelRechargePerSecond;
-	}
-	else if (TimeSinceThrust >= FuelAirRechargeDelay)
-	{
-		Rate = FuelAirRechargePerSecond;
-	}
-
-	if (Rate > 0.f && Fuel < MaxFuel)
+	const float Delay = bFuelExhausted ? FuelExhaustedDelay : (bHoverGrounded ? FuelRechargeDelay : FuelAirRechargeDelay);
+	const float Rate = bHoverGrounded ? FuelRechargePerSecond : FuelAirRechargePerSecond;
+	if (TimeSinceFuelUse >= Delay && Rate > 0.f && Fuel < MaxFuel)
 	{
 		Fuel = FMath::Min(MaxFuel, Fuel + Rate * DeltaTime);
 		bFuelRecharging = true;
+	}
+	if (bFuelExhausted && Fuel > 0.f && Fuel >= MaxFuel * FuelExhaustedRecovery)
+	{
+		bFuelExhausted = false;
 	}
 }
 
@@ -140,12 +159,26 @@ FRotator UHeavyMovementComponent::GetDeltaRotation(float DeltaTime) const
 	{
 		return FRotator(0.f, 180.f / FMath::Max(BackstepTurnTime, 0.001f) * DeltaTime, 0.f);
 	}
+	if (IsFacingDash())
+	{
+		return FRotator(0.f, LockedDashTurnRate * DeltaTime, 0.f);
+	}
 	if (IsLockedOn())
 	{
 		const float Rate = IsBackstepFacing() ? LockOnTurnRate
 			: IsLockedRunning() ? LockedRunTurnRate
 			: (IsHoldingDashFacing() ? LockedDashTurnRate : LockOnTurnRate);
 		return FRotator(0.f, Rate * DeltaTime, 0.f);
+	}
+
+	if (bRunStartTurning && !IsDashRotationLocked())
+	{
+		return FRotator(0.f, FMath::Max(SprintBurstTurnRate, RotationRate.Yaw) * DeltaTime, 0.f);
+	}
+
+	if (IsRunning() && !IsDashRotationLocked())
+	{
+		return FRotator(0.f, FMath::Max(SprintTurnRate, RotationRate.Yaw) * DeltaTime, 0.f);
 	}
 
 	// During (and just after) a dash Heavy commits to its heading: turning toward new input is heavily slowed.
@@ -160,6 +193,10 @@ FRotator UHeavyMovementComponent::ComputeOrientToMovementRotation(const FRotator
 	if (bBackstepFacing && !IsLockedOn() && !BackstepFaceDirection.IsNearlyZero())
 	{
 		return FRotator(0.f, BackstepFaceDirection.Rotation().Yaw, 0.f);
+	}
+	if (IsFacingDash())
+	{
+		return FRotator(0.f, DashDirection.Rotation().Yaw, 0.f);
 	}
 	if (!IsLockedOn() || !UpdatedComponent)
 	{
@@ -195,7 +232,91 @@ void UHeavyMovementComponent::SetSprinting(bool bNewSprinting, float LockedRunDe
 	{
 		LockedRunStartTime = World->GetTimeSeconds() + FMath::Max(0.f, LockedRunDelay);
 	}
+	if (bNewSprinting != bWantsToSprint)
+	{
+		bSprintBurstPending = bNewSprinting;
+		SprintBurstRemaining = 0.f;
+	}
 	bWantsToSprint = bNewSprinting;
+	if (!bWantsToSprint)
+	{
+		bSprintNeedsRepress = false;
+	}
+}
+
+void UHeavyMovementComponent::CaptureAirMomentum(float HorizontalSpeed)
+{
+	AirMomentumSpeed = (bKeepSprintMomentumInAir && IsSprintActive() && !IsDashing())
+		? FMath::Min(HorizontalSpeed, SprintSpeed * (IsLockedOn() ? LockOnSpeedScale : 1.f))
+		: 0.f;
+}
+
+bool UHeavyMovementComponent::IsSprintActive() const
+{
+	return bWantsToSprint && bHoverGrounded && CanUseFuel() && !bSprintNeedsRepress;
+}
+
+bool UHeavyMovementComponent::IsRunning() const
+{
+	return IsSprintActive() && !IsDashing() && !Acceleration.GetSafeNormal2D().IsNearlyZero();
+}
+
+float UHeavyMovementComponent::GetCurrentMaxHoverSpeed() const
+{
+	const float LockOnScale = IsLockedOn() ? LockOnSpeedScale : 1.f;
+	if (IsSprintActive())
+	{
+		return SprintSpeed * LockOnScale;
+	}
+	const float BaseSpeed = MaxHoverSpeed * LockOnScale;
+	return bHoverGrounded ? BaseSpeed : FMath::Max(BaseSpeed, AirMomentumSpeed);
+}
+
+void UHeavyMovementComponent::UpdateSprintBurst(float DeltaTime)
+{
+	// Only on the ground, and only once a dash (or the whole back-step flip) is finished: the pending kick waits for it.
+	if (!IsSprintActive() || IsDashing() || IsDashRotationLocked() || IsBackstepFacing())
+	{
+		SprintBurstRemaining = 0.f;
+		bRunStartTurning = false;
+		return;
+	}
+	SprintBurstRemaining = FMath::Max(0.f, SprintBurstRemaining - DeltaTime);
+
+	const FVector InputDir = Acceleration.GetSafeNormal2D();
+	if (InputDir.IsNearlyZero())
+	{
+		SprintBurstRemaining = 0.f;
+		bRunStartTurning = false;
+		if (Velocity.Size2D() < MaxHoverSpeed * 0.5f)
+		{
+			bSprintBurstPending = true; // Came to a stop with sprint still held: the next push kicks again.
+		}
+		return;
+	}
+
+	const float FacingError = FMath::Abs(FMath::FindDeltaAngleDegrees(UpdatedComponent->GetComponentRotation().Yaw, InputDir.Rotation().Yaw));
+	if (FacingError < 3.f)
+	{
+		bRunStartTurning = false;
+	}
+	if (bSprintBurstPending)
+	{
+		bSprintBurstPending = false;
+		bRunStartTurning = FacingError >= 3.f;
+		DashFacingEndTime = -1.0e9; // The run takes over from a locked-on dash's facing.
+		// Already at run speed that way (landing from a running jump, re-pressing sprint): nothing to kick.
+		const float RunSpeed = SprintSpeed * (IsLockedOn() ? LockOnSpeedScale : 1.f);
+		if (FVector::DotProduct(Velocity, InputDir) < RunSpeed * 0.9f)
+		{
+			SprintBurstRemaining = SprintBurstTime;
+			bDashRecovering = false;
+		}
+		if (IsSprintBursting() || FacingError > 30.f)
+		{
+			OnRunKick.Broadcast();
+		}
+	}
 }
 
 bool UHeavyMovementComponent::IsLockedRunning() const
@@ -205,8 +326,8 @@ bool UHeavyMovementComponent::IsLockedRunning() const
 	{
 		return false;
 	}
-	// The dash keeps priority while it is moving Heavy; after that, running takes over from the dash facing.
-	return bLockedRunFacesInput && IsLockedOn() && bWantsToSprint && !IsDashing() && !Acceleration.GetSafeNormal2D().IsNearlyZero();
+	// The dash keeps priority until it is finished; after that, running takes over from the dash facing.
+	return bLockedRunFacesInput && IsLockedOn() && IsSprintActive() && !IsDashing() && !IsDashRotationLocked() && !Acceleration.GetSafeNormal2D().IsNearlyZero();
 }
 
 void UHeavyMovementComponent::SetLockOnTarget(AActor* NewTarget)
@@ -238,7 +359,7 @@ bool UHeavyMovementComponent::IsHoldingDashFacing() const
 
 bool UHeavyMovementComponent::CanDash() const
 {
-	if (!IsHovering() || IsDashing() || GetDashCooldownRemaining() > 0.f)
+	if (!IsHovering() || IsDashing() || GetDashCooldownRemaining() > 0.f || !CanUseFuel())
 	{
 		return false;
 	}
@@ -263,7 +384,9 @@ float UHeavyMovementComponent::GetDashCooldownRemaining() const
 	{
 		return 0.f;
 	}
-	return FMath::Max(0.f, static_cast<float>(LastDashStartTime + DashCooldown - World->GetTimeSeconds()));
+	const bool bChainedAirDash = !bHoverGrounded && AirDashesUsed > 0;
+	const float Cooldown = bChainedAirDash ? FMath::Max(DashCooldown, AirDashCooldown) : DashCooldown;
+	return FMath::Max(0.f, static_cast<float>(LastDashStartTime + Cooldown - World->GetTimeSeconds()));
 }
 
 bool UHeavyMovementComponent::IsDashInvulnerable() const
@@ -303,6 +426,8 @@ bool UHeavyMovementComponent::TryDash(FVector WorldDirection, FVector FallbackFo
 		return false;
 	}
 	bLastDashWasBackstep = bBackstep;
+	bFaceDash = !bBackstep;
+	SpendFuel(DashFuelCost);
 
 	if (!bHoverGrounded)
 	{
@@ -341,6 +466,7 @@ void UHeavyMovementComponent::BeginDashLunge()
 	BackstepTurnRemaining = 0.f;
 	DashTimeRemaining = DashDuration;
 	LastDashStartTime = GetWorld()->GetTimeSeconds();
+	AirMomentumSpeed = 0.f; // An air dash ends the momentum of a running jump.
 
 	// Back-step hop: leave the hover spring and arc back down under gravity (no OnLiftoff, so no jump clip).
 	if (bLastDashWasBackstep && BackstepHopSpeed > 0.f && (bHoverGrounded || bBackstepHopInAir))
@@ -348,7 +474,7 @@ void UHeavyMovementComponent::BeginDashLunge()
 		Velocity.Z = BackstepHopSpeed;
 		bInLiftoff = true;
 		bHoverGrounded = false;
-		GroundedTime = 0.f;
+		bLiftoffFueled = true; // Paid for by the dash.
 		bBackstepHopping = true;
 	}
 	OnDashStarted.Broadcast();
@@ -449,7 +575,16 @@ void UHeavyMovementComponent::PhysHover(float DeltaTime, int32 Iterations)
 		}
 
 		const bool bWasGrounded = bHoverGrounded;
-		bHoverGrounded = bGroundInReach && !bInLiftoff;
+		const bool bNowGrounded = bGroundInReach && !bInLiftoff;
+		if (bWasGrounded && !bNowGrounded)
+		{
+			CaptureAirMomentum(Velocity.Size2D()); // Ran off a ledge.
+		}
+		bHoverGrounded = bNowGrounded;
+		if (!bNowGrounded)
+		{
+			AirMomentumSpeed = FMath::Min(AirMomentumSpeed, static_cast<float>(Velocity.Size2D()));
+		}
 		const bool bGrounded = bHoverGrounded;
 		if (bGrounded && !bWasGrounded)
 		{
@@ -488,8 +623,10 @@ void UHeavyMovementComponent::PhysHover(float DeltaTime, int32 Iterations)
 
 		// Thrust: holding jump in the air with fuel left, once Heavy is no longer rising faster than the climb speed.
 		// Suspended during a dash (the dash holds altitude on its own).
-		const bool bCanThrust = !bGrounded && bThrustHeld && Fuel > 0.f && !bDashingThisStep && !bTurnOnlyThisStep;
+		const bool bCanThrust = !bGrounded && bThrustHeld && CanUseFuel() && !bDashingThisStep && !bTurnOnlyThisStep;
 		SetThrusting(bCanThrust && (bIsThrusting || Velocity.Z <= ThrustClimbSpeed));
+
+		UpdateSprintBurst(Step);
 
 		// --- Horizontal: accelerate toward camera-relative input with some inertia ---
 		FVector Horizontal(Velocity.X, Velocity.Y, 0.f);
@@ -508,7 +645,11 @@ void UHeavyMovementComponent::PhysHover(float DeltaTime, int32 Iterations)
 				bDashRecovering = false;
 			}
 		}
-		const FVector InputDir = Acceleration.GetSafeNormal2D();
+		FVector InputDir = Acceleration.GetSafeNormal2D();
+		if (IsSprintActive() && IsDashRotationLocked() && !InputDir.IsNearlyZero())
+		{
+			InputDir = DashDirection; // Carry the dash through; the run changes direction only after it.
+		}
 		const float Control = bGrounded ? 1.f : (bIsThrusting ? ThrustAirControl : HoverAirControl);
 
 		FVector DesiredVelocity = FVector::ZeroVector;
@@ -520,6 +661,17 @@ void UHeavyMovementComponent::PhysHover(float DeltaTime, int32 Iterations)
 			if (FVector::DotProduct(Horizontal, InputDir) < 0.f)
 			{
 				Rate *= DirectionChangeAccelerationScale;
+			}
+			if (IsRunning() && !Horizontal.IsNearlyZero())
+			{
+				// Grip: the further the velocity points away from the input (full effect from 30 degrees), the harder it swings.
+				const float Angle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Horizontal.GetSafeNormal(), InputDir), -1.f, 1.f)));
+				Rate = FMath::Max(Rate, FMath::Lerp(Rate, SprintTurnAcceleration, FMath::Min(Angle / 30.f, 1.f)));
+			}
+			if (IsSprintBursting())
+			{
+				DesiredVelocity = InputDir * SprintBurstSpeed * (IsLockedOn() ? LockOnSpeedScale : 1.f) * FMath::Clamp(AnalogInputModifier, 0.f, 1.f);
+				Rate = SprintBurstAcceleration;
 			}
 		}
 		if (bDashingThisStep)

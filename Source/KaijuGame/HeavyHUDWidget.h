@@ -12,8 +12,8 @@ class UWidget;
 class UHeavyMovementComponent;
 
 /**
- * Base class for Heavy's HUD (WBP_HeavyHUD). Drives the fuel bar from the owning pawn's
- * UHeavyMovementComponent every frame. Layout and styling live in the Widget Blueprint.
+ * Base class for Heavy's HUD (WBP_HeavyHUD). Drives the fuel and health bars from the owning pawn's
+ * UHeavyMovementComponent and UHealthComponent every frame. Layout and styling live in the Widget Blueprint.
  */
 UCLASS(Abstract)
 class KAIJUGAME_API UHeavyHUDWidget : public UUserWidget
@@ -24,6 +24,10 @@ public:
 	/** Progress bar named "FuelBar" in the Widget Blueprint. */
 	UPROPERTY(BlueprintReadOnly, Category = "Heavy|HUD", meta = (BindWidget))
 	TObjectPtr<UProgressBar> FuelBar;
+
+	/** Optional progress bar named "HealthBar": the owning pawn's UHealthComponent. Its colors come from the Widget Blueprint. */
+	UPROPERTY(BlueprintReadOnly, Category = "Heavy|HUD", meta = (BindWidgetOptional))
+	TObjectPtr<UProgressBar> HealthBar;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|HUD")
 	FLinearColor FuelColor = FLinearColor(0.1f, 0.6f, 1.f);
@@ -37,6 +41,14 @@ public:
 	/** Below this fraction the bar turns LowFuelColor. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|HUD", meta = (ClampMin = "0", ClampMax = "1"))
 	float LowFuelThreshold = 0.25f;
+
+	/** Pulses per second while the tank is exhausted (no running, dashing or thrusting until it recovers). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|HUD", meta = (ClampMin = "0"))
+	float ExhaustedPulseRate = 4.f;
+
+	/** The fuel bar's background image pulses between its own tint and this color while exhausted. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|HUD")
+	FLinearColor ExhaustedBackgroundColor = FLinearColor(1.f, 0.05f, 0.03f);
 
 	/** Optional reticle named "LockOnMarker" (inside a Canvas Panel). Moved over the lock-on target; hidden when unlocked. */
 	UPROPERTY(BlueprintReadOnly, Category = "Heavy|HUD", meta = (BindWidgetOptional))
@@ -58,4 +70,10 @@ protected:
 
 private:
 	void UpdateLockOnMarker();
+	void UpdateHealthBar();
+	void SetFuelBackgroundTint(const FSlateColor& Tint);
+
+	/** The background tint set in the Widget Blueprint, restored when exhaustion ends. */
+	FSlateColor DefaultFuelBackground;
+	bool bFuelBackgroundPulsing = false;
 };

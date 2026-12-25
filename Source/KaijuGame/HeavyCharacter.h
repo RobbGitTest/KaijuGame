@@ -7,6 +7,7 @@
 #include "HeavyCharacter.generated.h"
 
 class UCameraComponent;
+class UHealthComponent;
 class UHeavyHUDWidget;
 class UHeavyMovementComponent;
 class UInputAction;
@@ -40,11 +41,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Heavy")
 	UHeavyMovementComponent* GetHeavyMovement() const { return HeavyMovement; }
 
+	UFUNCTION(BlueprintPure, Category = "Heavy")
+	UHealthComponent* GetHealth() const { return Health; }
+
+	/** Console command for testing: "HeavyDamage 25" hurts Heavy, "HeavyDamage -25" heals. */
+	UFUNCTION(Exec)
+	void HeavyDamage(float Amount);
+
 	USpringArmComponent* GetCameraBoom() const { return CameraBoom; }
 	UCameraComponent* GetFollowCamera() const { return FollowCamera; }
 
 	/**
-	 * Whether weapons may fire right now. False while the sprint button is held, during a dash and its animation,
+	 * Whether weapons may fire right now. False while running (not merely holding sprint), during a dash and its animation,
 	 * and for FireResumeDelay afterwards. Nothing fires yet: the future weapon code should check this every shot.
 	 */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Weapons")
@@ -95,6 +103,9 @@ protected:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UHeavyMovementComponent> HeavyMovement;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Heavy")
+	TObjectPtr<UHealthComponent> Health;
 
 	// --- Input -----------------------------------------------------------------------------
 
@@ -156,11 +167,11 @@ protected:
 
 	/** Extra field of view (degrees) while sprinting at speed. 0 disables. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Camera", meta = (ClampMin = "0", ClampMax = "40"))
-	float SprintFOVIncrease = 8.f;
+	float SprintFOVIncrease = 16.f;
 
 	/** How quickly the FOV blends in/out. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Camera", meta = (ClampMin = "0"))
-	float FOVInterpSpeed = 4.f;
+	float FOVInterpSpeed = 6.f;
 
 	// --- Lock-on ---------------------------------------------------------------------------
 
@@ -307,10 +318,6 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Thrusters")
 	float CoolThrusterEmissive = 3.f;
-
-	/** Sprint only turns the flame red above this horizontal speed (cm/s), so holding sprint while idle stays blue. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Thrusters", meta = (ClampMin = "0", Units = "cm/s"))
-	float SprintHotMinSpeed = 300.f;
 
 	/** True while the thrusters are in the red (hot) state. */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Thrusters")

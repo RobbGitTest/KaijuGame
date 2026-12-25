@@ -6,6 +6,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
+#include "HealthComponent.h"
 #include "HeavyCharacter.h"
 #include "GameFramework/Pawn.h"
 #include "HeavyMovementComponent.h"
@@ -22,6 +23,7 @@ void UHeavyHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 
 	const UHeavyMovementComponent* Movement = GetHeavyMovement();
 	UpdateLockOnMarker();
+	UpdateHealthBar();
 	if (SpeedText)
 	{
 		const APawn* Pawn = GetOwningPlayerPawn();
@@ -39,15 +41,51 @@ void UHeavyHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	FuelBar->SetPercent(Percent);
 
 	FLinearColor Color = FuelColor;
-	if (Percent <= LowFuelThreshold)
+	if (Movement->IsFuelExhausted())
+	{
+		const float Pulse = 0.5f + 0.5f * FMath::Sin(GetWorld()->GetTimeSeconds() * ExhaustedPulseRate * UE_TWO_PI);
+		Color = LowFuelColor * FMath::Lerp(0.3f, 1.f, Pulse);
+		Color.A = LowFuelColor.A;
+
+		if (!bFuelBackgroundPulsing)
+		{
+			bFuelBackgroundPulsing = true;
+			DefaultFuelBackground = FuelBar->GetWidgetStyle().BackgroundImage.TintColor;
+		}
+		SetFuelBackgroundTint(FMath::Lerp(DefaultFuelBackground.GetSpecifiedColor(), ExhaustedBackgroundColor, Pulse));
+	}
+	else if (Percent <= LowFuelThreshold)
 	{
 		Color = LowFuelColor;
 	}
-	else if (Movement->IsThrusting())
+	else if (Movement->IsBurningFuel())
 	{
 		Color = ThrustingColor;
 	}
 	FuelBar->SetFillColorAndOpacity(Color);
+
+	if (bFuelBackgroundPulsing && !Movement->IsFuelExhausted())
+	{
+		bFuelBackgroundPulsing = false;
+		SetFuelBackgroundTint(DefaultFuelBackground);
+	}
+}
+
+void UHeavyHUDWidget::SetFuelBackgroundTint(const FSlateColor& Tint)
+{
+	FProgressBarStyle Style = FuelBar->GetWidgetStyle();
+	Style.BackgroundImage.TintColor = Tint;
+	FuelBar->SetWidgetStyle(Style);
+}
+
+void UHeavyHUDWidget::UpdateHealthBar()
+{
+	const APawn* Pawn = GetOwningPlayerPawn();
+	const UHealthComponent* Health = Pawn ? Pawn->FindComponentByClass<UHealthComponent>() : nullptr;
+	if (HealthBar && Health)
+	{
+		HealthBar->SetPercent(Health->GetHealthPercent());
+	}
 }
 
 void UHeavyHUDWidget::UpdateLockOnMarker()
