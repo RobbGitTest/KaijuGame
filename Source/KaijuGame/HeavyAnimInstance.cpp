@@ -20,6 +20,8 @@ void UHeavyAnimInstance::NativeInitializeAnimation()
 		HeavyMovement->OnDashStarted.AddUniqueDynamic(this, &UHeavyAnimInstance::HandleDashStarted);
 		HeavyMovement->OnHoverLanded.AddUniqueDynamic(this, &UHeavyAnimInstance::HandleHoverLanded);
 		HeavyMovement->OnRunKick.AddUniqueDynamic(this, &UHeavyAnimInstance::HandleRunKick);
+		HeavyMovement->OnRunTurnStarted.AddUniqueDynamic(this, &UHeavyAnimInstance::HandleRunTurnStarted);
+		HeavyMovement->OnRunTurnCancelled.AddUniqueDynamic(this, &UHeavyAnimInstance::HandleRunTurnCancelled);
 	}
 }
 
@@ -144,7 +146,8 @@ void UHeavyAnimInstance::UpdateSteerLean(float DeltaSeconds)
 
 	// The back-step is a full flip: a chest/head twist on top of it would point the wrong way while upside down.
 	const bool bFlipping = HeavyMovement->WasLastDashBackstep() && IsPlayingDashAnim();
-	if (bEnableSteerLean && !bFlipping)
+	// The run turn-around clip has its own twist and lean.
+	if (bEnableSteerLean && !bFlipping && !HeavyMovement->IsRunTurning())
 	{
 		// Beyond 90 degrees (steering backwards) twisting further looks broken; cap the look-ahead there.
 		const float Steer = FMath::Clamp(TargetSteer, -90.f, 90.f);
@@ -248,6 +251,23 @@ void UHeavyAnimInstance::HandleDashStarted()
 	{
 		// Dash that doesn't match Heavy's facing: no clip. Cut any jump/landing one-shot so the run pose shows.
 		StopSlotAnimation(OneShotBlendOut, OneShotSlotName);
+	}
+}
+
+void UHeavyAnimInstance::HandleRunTurnStarted()
+{
+	if (RunTurnAnim && HeavyMovement)
+	{
+		const float Rate = RunTurnAnim->GetPlayLength() / FMath::Max(HeavyMovement->RunTurnTime, 0.1f);
+		RunTurnMontage = PlaySlotAnimationAsDynamicMontage(RunTurnAnim, OneShotSlotName, RunTurnBlendTime, RunTurnBlendTime, Rate);
+	}
+}
+
+void UHeavyAnimInstance::HandleRunTurnCancelled()
+{
+	if (RunTurnMontage.IsValid() && Montage_IsPlaying(RunTurnMontage.Get()))
+	{
+		StopSlotAnimation(OneShotBlendIn, OneShotSlotName);
 	}
 }
 

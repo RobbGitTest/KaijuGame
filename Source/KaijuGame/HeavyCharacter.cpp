@@ -645,7 +645,8 @@ void AHeavyCharacter::UpdateCameraFOV(float DeltaSeconds)
 	}
 	// Running only: the button must be held longer than a dash tap, Heavy must be moving fast, and a dash never widens it.
 	const bool bHeldPastTap = BoostPressTime >= 0.f && GetWorld()->GetTimeSeconds() - BoostPressTime > DashTapMaxDuration;
-	const bool bFastSprint = bHeldPastTap && !HeavyMovement->IsDashing() && HeavyMovement->IsSprintActive() && GetVelocity().Size2D() > HeavyMovement->MaxHoverSpeed * 0.9f;
+	const bool bFastSprint = bHeldPastTap && !HeavyMovement->IsDashing() && HeavyMovement->IsSprintActive()
+		&& (HeavyMovement->IsRunTurning() || GetVelocity().Size2D() > HeavyMovement->MaxHoverSpeed * 0.9f); // Don't pump during a turn-around.
 	const float TargetFOV = BaseFOV + (bFastSprint ? SprintFOVIncrease : 0.f);
 	FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetFOV, DeltaSeconds, FOVInterpSpeed));
 }

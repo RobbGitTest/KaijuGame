@@ -68,6 +68,7 @@ bool UHeavyMovementComponent::TryLiftoff()
 		Horizontal = Horizontal.GetClampedToMaxSize(LiftoffMaxHorizontalSpeed);
 	}
 
+	CancelRunTurn();
 	CaptureAirMomentum(Horizontal.Size());
 	bLiftoffFueled = CanUseFuel();
 	if (bLiftoffFueled)
@@ -155,6 +156,10 @@ float UHeavyMovementComponent::GetTimeSinceDashStart() const
 
 FRotator UHeavyMovementComponent::GetDeltaRotation(float DeltaTime) const
 {
+	if (IsRunTurning())
+	{
+		return FRotator(0.f, 180.f, 0.f); // ComputeOrientToMovementRotation already gives the exact yaw for this moment.
+	}
 	if (IsBackstepFacing() && IsDashing())
 	{
 		return FRotator(0.f, 180.f / FMath::Max(BackstepTurnTime, 0.001f) * DeltaTime, 0.f);
@@ -188,6 +193,13 @@ FRotator UHeavyMovementComponent::GetDeltaRotation(float DeltaTime) const
 
 FRotator UHeavyMovementComponent::ComputeOrientToMovementRotation(const FRotator& CurrentRotation, float DeltaTime, FRotator& DeltaRotation) const
 {
+	if (IsRunTurning())
+	{
+		// Matches the clip: it twists left on its own first and unwinds at the end, so the body eases through the middle.
+		const float Alpha = FMath::Clamp((RunTurnElapsed / RunTurnTime - 0.14f) / 0.86f, 0.f, 1.f);
+		return FRotator(0.f, FRotator::NormalizeAxis(RunTurnStartYaw + RunTurnDeltaYaw * FMath::SmoothStep(0.f, 1.f, Alpha)), 0.f);
+	}
+
 	// Back-step: hold the facing it started with, or keep tracking the target when locked on (below).
 	const bool bBackstepFacing = IsBackstepFacing();
 	if (bBackstepFacing && !IsLockedOn() && !BackstepFaceDirection.IsNearlyZero())
@@ -319,6 +331,64 @@ void UHeavyMovementComponent::UpdateSprintBurst(float DeltaTime)
 	}
 }
 
+void UHeavyMovementComponent::CancelRunTurn()
+{
+	if (IsRunTurning())
+	{
+		RunTurnElapsed = -1.f;
+		OnRunTurnCancelled.Broadcast();
+	}
+}
+
+void UHeavyMovementComponent::UpdateRunTurn(float DeltaTime)
+{
+	const FVector InputDir = Acceleration.GetSafeNormal2D();
+
+	if (!IsRunTurning())
+	{
+		// A burst or dash has its own way of changing direction.
+		if (!bEnableRunTurn || !IsRunning() || IsSprintBursting() || IsDashRotationLocked() || IsBackstepFacing()
+			|| Velocity.Size2D() < RunTurnMinSpeed
+			|| FVector::DotProduct(Velocity.GetSafeNormal2D(), InputDir) > FMath::Cos(FMath::DegreesToRadians(RunTurnMinAngle)))
+		{
+			return;
+		}
+		RunTurnElapsed = 0.f;
+		RunTurnStartVelocity = FVector(Velocity.X, Velocity.Y, 0.f);
+		RunTurnStartYaw = UpdatedComponent->GetComponentRotation().Yaw;
+		// Always turn left (negative yaw), the way the clip twists.
+		RunTurnDeltaYaw = FMath::FindDeltaAngleDegrees(RunTurnStartYaw, InputDir.Rotation().Yaw);
+		if (RunTurnDeltaYaw > 0.f)
+		{
+			RunTurnDeltaYaw -= 360.f;
+		}
+		bRunStartTurning = false;
+		bDashRecovering = false;
+		OnRunTurnStarted.Broadcast();
+		return;
+	}
+
+	// Left the ground, or steered back to the old direction while still skidding.
+	const bool bSteeredBack = IsRunTurnSkidding() && FVector::DotProduct(RunTurnStartVelocity.GetSafeNormal(), InputDir) > 0.7f;
+	if (!bHoverGrounded || bSteeredBack)
+	{
+		CancelRunTurn();
+		return;
+	}
+
+	const bool bWasSkidding = IsRunTurnSkidding();
+	RunTurnElapsed += DeltaTime;
+	if (bWasSkidding && !IsRunTurnSkidding() && IsRunning())
+	{
+		bSprintBurstPending = false;
+		SprintBurstRemaining = SprintBurstTime;
+	}
+	if (RunTurnElapsed >= RunTurnTime)
+	{
+		RunTurnElapsed = -1.f;
+	}
+}
+
 bool UHeavyMovementComponent::IsLockedRunning() const
 {
 	const UWorld* World = GetWorld();
@@ -426,6 +496,7 @@ bool UHeavyMovementComponent::TryDash(FVector WorldDirection, FVector FallbackFo
 		return false;
 	}
 	bLastDashWasBackstep = bBackstep;
+	CancelRunTurn();
 	bFaceDash = !bBackstep;
 	SpendFuel(DashFuelCost);
 
@@ -627,6 +698,7 @@ void UHeavyMovementComponent::PhysHover(float DeltaTime, int32 Iterations)
 		SetThrusting(bCanThrust && (bIsThrusting || Velocity.Z <= ThrustClimbSpeed));
 
 		UpdateSprintBurst(Step);
+		UpdateRunTurn(Step);
 
 		// --- Horizontal: accelerate toward camera-relative input with some inertia ---
 		FVector Horizontal(Velocity.X, Velocity.Y, 0.f);
@@ -678,6 +750,12 @@ void UHeavyMovementComponent::PhysHover(float DeltaTime, int32 Iterations)
 		{
 			// Locked lunge: fixed speed along the dash direction, input ignored.
 			Horizontal = DashDirection * DashSpeed;
+		}
+		else if (IsRunTurnSkidding())
+		{
+			// Skid straight on, slowing evenly to a stop right when the burst starts.
+			const float SkidTime = FMath::Max(RunTurnTime * RunTurnSkidPortion, 0.01f);
+			Horizontal = FMath::VInterpConstantTo(Horizontal, FVector::ZeroVector, Step, RunTurnStartVelocity.Size() / SkidTime);
 		}
 		else
 		{

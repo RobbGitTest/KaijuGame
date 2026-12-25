@@ -110,6 +110,31 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint|Burst", meta = (ClampMin = "0"))
 	float SprintBurstTurnRate = 900.f;
 
+	// Run turn-around: reversing direction at run speed skids to a stop while Heavy whips around, then bursts back.
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint|Turn Around")
+	bool bEnableRunTurn = true;
+
+	/** Input must point at least this far away from the current movement (deg). Gentler turns just steer. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint|Turn Around", meta = (ClampMin = "90", ClampMax = "180", Units = "deg"))
+	float RunTurnMinAngle = 120.f;
+
+	/** Heavy must be moving at least this fast (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint|Turn Around", meta = (ClampMin = "0", Units = "cm/s"))
+	float RunTurnMinSpeed = 1300.f;
+
+	/** Length of the whole move (s). The animation is sped up or slowed down to match. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint|Turn Around", meta = (ClampMin = "0.1", Units = "s"))
+	float RunTurnTime = 0.467f;
+
+	/** Part of the move spent skidding to a stop. After it, Heavy bursts off in the new direction. Lower = shorter skid. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Sprint|Turn Around", meta = (ClampMin = "0.05", ClampMax = "1"))
+	float RunTurnSkidPortion = 0.55f;
+
+	/** True during a run turn-around. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Sprint")
+	bool IsRunTurning() const { return RunTurnElapsed >= 0.f; }
+
 	// --- Liftoff (jump) --------------------------------------------------------------------
 
 	/** Upward speed given by the liftoff (cm/s). Peak height is roughly v^2 / (2 * gravity). */
@@ -416,6 +441,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Heavy|Sprint")
 	bool IsSprintBursting() const { return SprintBurstRemaining > 0.f; }
 
+	UPROPERTY(BlueprintAssignable, Category = "Heavy|Events")
+	FHeavyMovementEvent OnRunTurnStarted;
+
+	/** The turn-around was cut short (jump, dash, left the ground, or steered back). */
+	UPROPERTY(BlueprintAssignable, Category = "Heavy|Events")
+	FHeavyMovementEvent OnRunTurnCancelled;
+
 	/** Fired when a run starts with a burst or a sharp turn. After a dash, that is once the dash has finished. */
 	UPROPERTY(BlueprintAssignable, Category = "Heavy|Events")
 	FHeavyMovementEvent OnRunKick;
@@ -521,6 +553,11 @@ protected:
 	/** Starts and times the kick at the start of a run. */
 	void UpdateSprintBurst(float DeltaTime);
 
+	/** Starts, times and ends the run turn-around. */
+	void UpdateRunTurn(float DeltaTime);
+	void CancelRunTurn();
+	bool IsRunTurnSkidding() const { return IsRunTurning() && RunTurnElapsed < RunTurnTime * RunTurnSkidPortion; }
+
 	void SetThrusting(bool bNewThrusting);
 	void UpdateFuel(float DeltaTime);
 	void SpendFuel(float Amount);
@@ -546,6 +583,11 @@ private:
 	bool bSprintBurstPending = false;
 	bool bRunStartTurning = false;
 	float SprintBurstRemaining = 0.f;
+
+	float RunTurnElapsed = -1.f; // Negative = not turning.
+	float RunTurnStartYaw = 0.f;
+	float RunTurnDeltaYaw = 0.f;
+	FVector RunTurnStartVelocity = FVector::ZeroVector;
 	bool bThrustHeld = false;
 	bool bIsThrusting = false;
 	bool bInLiftoff = false;

@@ -115,6 +115,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|OneShots", meta = (ClampMin = "0.05"))
 	float BackwardDashAnimPlayRate = 1.f;
 
+	/** Played when Heavy reverses direction while running. Its speed is matched to the movement component's RunTurnTime. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|OneShots")
+	TObjectPtr<UAnimSequenceBase> RunTurnAnim;
+
+	/** Blend in and out of the turn-around (s). Short: the clip is quick, and starts and ends in the run pose. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|OneShots", meta = (ClampMin = "0", Units = "s"))
+	float RunTurnBlendTime = 0.06f;
+
 	/** Played when the hover catches Heavy after a fall. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|OneShots")
 	TObjectPtr<UAnimSequenceBase> LandingAnim;
@@ -265,12 +273,21 @@ protected:
 	UFUNCTION()
 	void HandleRunKick();
 
+	UFUNCTION()
+	void HandleRunTurnStarted();
+
+	UFUNCTION()
+	void HandleRunTurnCancelled();
+
 private:
 	void UpdateSteerLean(float DeltaSeconds);
 	UAnimMontage* PlayOneShot(UAnimSequenceBase* Anim, float PlayRate);
 
 	/** Dynamic montage created for the current/last jump. */
 	TWeakObjectPtr<UAnimMontage> JumpMontage;
+
+	/** Dynamic montage created for the current/last run turn-around. */
+	TWeakObjectPtr<UAnimMontage> RunTurnMontage;
 
 	/** Dynamic montage created for the current/last dash. */
 	TWeakObjectPtr<UAnimMontage> DashMontage;

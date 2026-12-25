@@ -1,6 +1,6 @@
 # KaijuGame: Game Design Document
 
-> Status: v0.5 (shared fuel for running, jumping, thrusting and dashing; run burst; back-step turn and hop). Items marked **[TUNE]** are starting values to adjust by feel.
+> Status: v0.6 (shared fuel for running, jumping, thrusting and dashing; run burst and turn-around; back-step turn and hop). Items marked **[TUNE]** are starting values to adjust by feel.
 > Items marked **[OPEN]** are undecided. Claude should ask before assuming.
 
 ## 1. Vision
@@ -109,6 +109,9 @@ Switching between schemes should be smooth. The mech rotates, not snaps.
 - **Burst start:** a run begins with a sudden surge above run speed and a quick turn toward the input, then
   settles to run speed.
 - **Sharp turns:** while running, Heavy grips and swings quickly into a new direction instead of sliding.
+- **Turn-around:** reversing direction at run speed makes Heavy skid to a stop while whipping around to its
+  left, then burst off the other way (inspired by *Super Mario Sunshine*). Gentler turns just steer. Jumping,
+  dashing or steering back during the skid interrupts it.
 - **Only on the ground:** Heavy can't start or continue running in the air. If sprint is held on landing, the
   run starts then.
 - **Momentum:** jumping or dropping out of a run keeps its speed until landing. It can be lost but not gained,
@@ -161,6 +164,7 @@ Switching between schemes should be smooth. The mech rotates, not snaps.
 | Sprint speed / acceleration | 2000 cm/s / 3000 cm/s² |
 | Run burst | 2600 cm/s for 0.2 s, turning at 900 °/s |
 | Run turning | 12000 cm/s² toward new input, body turns at 720 °/s |
+| Run turn-around | 0.467 s (skid 55%), from 120° of direction change at 1300 cm/s or more |
 | Sprint FOV increase | +16° |
 | Hover height | 120 cm |
 | Liftoff vertical speed | 1400 cm/s (≈ 650 cm peak) |
