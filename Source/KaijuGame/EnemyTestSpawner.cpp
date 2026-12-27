@@ -79,7 +79,6 @@ UEnemyTestSpawner::UEnemyTestSpawner()
 
 void UEnemyTestSpawner::SetupInput(UInputComponent* Input)
 {
-#if !UE_BUILD_SHIPPING
 	const APawn* Pawn = Cast<APawn>(GetOwner());
 	APlayerController* PC = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
 	if (!Input || !PC || !PC->IsLocalController())
@@ -100,7 +99,6 @@ void UEnemyTestSpawner::SetupInput(UInputComponent* Input)
 		Widget->SetAlignmentInViewport(FVector2D(1.f, 0.f));
 	}
 	SetComponentTickEnabled(true);
-#endif
 }
 
 void UEnemyTestSpawner::EndPlay(const EEndPlayReason::Type EndPlayReason)

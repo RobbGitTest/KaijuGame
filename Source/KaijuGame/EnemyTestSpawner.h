@@ -41,7 +41,7 @@ private:
 };
 
 /**
- * TESTING ONLY: every press of 1 or the left trigger drops another enemy in front of the player. Does nothing in Shipping builds.
+ * TESTING ONLY: every press of 1 or the left trigger drops another enemy in front of the player. Also works in Shipping builds, so shared demos have something to fight.
  * To get rid of it, delete this file pair and the EnemySpawner lines in AHeavyCharacter.
  */
 UCLASS(ClassGroup = (Heavy))
