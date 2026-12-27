@@ -6,6 +6,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "EnemyTestSpawner.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
@@ -30,6 +31,7 @@ AHeavyCharacter::AHeavyCharacter(const FObjectInitializer& ObjectInitializer)
 	HeavyMovement = Cast<UHeavyMovementComponent>(GetCharacterMovement());
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 	MachineGun = CreateDefaultSubobject<UMachineGunComponent>(TEXT("MachineGun"));
+	EnemySpawner = CreateDefaultSubobject<UEnemyTestSpawner>(TEXT("EnemySpawner"));
 
 	// Capsule sized to the Heavy_Base mesh (~240 wide, ~230 tall). The capsule floats HoverHeight above the ground.
 	GetCapsuleComponent()->InitCapsuleSize(80.f, 115.f);
@@ -155,6 +157,10 @@ void AHeavyCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 		return;
 	}
 
+	if (EnemySpawner)
+	{
+		EnemySpawner->SetupInput(Input);
+	}
 	if (MoveAction)
 	{
 		Input->BindAction(MoveAction, ETriggerEvent::Triggered, this, &AHeavyCharacter::Move);
@@ -325,7 +331,7 @@ void AHeavyCharacter::UpdateLockOn(float DeltaSeconds)
 	}
 
 	const FVector AimPoint = GetLockOnTargetLocation();
-	if (LockOnTarget->IsHidden() || FVector::Dist(AimPoint, GetActorLocation()) > LockOnBreakDistance)
+	if (LockOnTarget->IsHidden() || !LockOnTarget->ActorHasTag(LockOnTargetTag) || FVector::Dist(AimPoint, GetActorLocation()) > LockOnBreakDistance)
 	{
 		ClearLockOn();
 		return;

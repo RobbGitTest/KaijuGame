@@ -7,6 +7,7 @@
 #include "HeavyCharacter.generated.h"
 
 class UCameraComponent;
+class UEnemyTestSpawner;
 class UHealthComponent;
 class UHeavyHUDWidget;
 class UHeavyMovementComponent;
@@ -111,6 +112,10 @@ protected:
 	/** Lightning machine gun on the left arm. Fire rate, damage and look are set on this component. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Heavy")
 	TObjectPtr<UMachineGunComponent> MachineGun;
+
+	/** Testing only: 1 / left trigger spawns enemies. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Heavy")
+	TObjectPtr<UEnemyTestSpawner> EnemySpawner;
 
 	// --- Input -----------------------------------------------------------------------------
 
