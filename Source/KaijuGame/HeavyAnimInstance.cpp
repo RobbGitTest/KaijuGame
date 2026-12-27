@@ -5,7 +5,9 @@
 #include "Animation/AnimSequenceBase.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Character.h"
+#include "HeavyAnimInstanceProxy.h"
 #include "HeavyMovementComponent.h"
+#include "MachineGunComponent.h"
 
 void UHeavyAnimInstance::NativeInitializeAnimation()
 {
@@ -13,6 +15,7 @@ void UHeavyAnimInstance::NativeInitializeAnimation()
 
 	OwnerCharacter = Cast<ACharacter>(TryGetPawnOwner());
 	HeavyMovement = OwnerCharacter ? Cast<UHeavyMovementComponent>(OwnerCharacter->GetCharacterMovement()) : nullptr;
+	MachineGun = OwnerCharacter ? OwnerCharacter->FindComponentByClass<UMachineGunComponent>() : nullptr;
 
 	if (HeavyMovement)
 	{
@@ -103,13 +106,60 @@ void UHeavyAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	}
 
 	// Running while locked on faces the input, so it uses the normal run instead of the strafe set.
-	const float TargetLockOnAlpha = (bIsLockedOn && !HeavyMovement->IsLockedRunning()) ? 1.f : 0.f;
+	// Firing without a lock-on faces the aim and strafes too.
+	const bool bStrafing = (bIsLockedOn && !HeavyMovement->IsLockedRunning()) || HeavyMovement->IsFacingAim();
+	const float TargetLockOnAlpha = bStrafing ? 1.f : 0.f;
 	LockOnAlpha = LockOnBlendSpeed > 0.f
 		? FMath::FInterpTo(LockOnAlpha, TargetLockOnAlpha, DeltaSeconds, LockOnBlendSpeed)
 		: TargetLockOnAlpha;
 	StrafeAlpha = LockOnAlpha * (1.f - FMath::Clamp(FMath::Abs(AirAlpha), 0.f, 1.f));
 
 	UpdateSteerLean(DeltaSeconds);
+	UpdateArmAim(DeltaSeconds);
+}
+
+FAnimInstanceProxy* UHeavyAnimInstance::CreateAnimInstanceProxy()
+{
+	return new FHeavyAnimInstanceProxy(this);
+}
+
+void UHeavyAnimInstance::UpdateArmAim(float DeltaSeconds)
+{
+	const bool bAim = bEnableArmAim && MachineGun && MachineGun->IsAiming();
+	if (bAim)
+	{
+		// From the shoulder to the aim point, kept within the arm's reach. The bolts themselves always go to the aim point.
+		const FVector Shoulder = GetSkelMeshComponent()->GetBoneLocation(UpperArmBone);
+		const FVector Local = OwnerCharacter->GetActorQuat().UnrotateVector(MachineGun->GetCurrentAimPoint() - Shoulder);
+		FRotator Reach = Local.Rotation();
+		Reach.Yaw = FMath::Clamp(Reach.Yaw, -ArmMaxYawOut, ArmMaxYawAcross);
+		Reach.Pitch = FMath::Clamp(Reach.Pitch, -ArmMaxPitch, ArmMaxPitch);
+		const FVector Target = OwnerCharacter->GetActorQuat().RotateVector(Reach.Vector());
+
+		const bool bSnap = ArmRaise <= 0.f || ArmAimInterpSpeed <= 0.f;
+		ArmAimDirection = bSnap ? Target
+			: FMath::VInterpTo(ArmAimDirection, Target, DeltaSeconds, ArmAimInterpSpeed).GetSafeNormal(UE_SMALL_NUMBER, Target);
+	}
+	ArmRaise = FMath::FInterpConstantTo(ArmRaise, bAim ? 1.f : 0.f, DeltaSeconds, 1.f / FMath::Max(bAim ? ArmRaiseTime : ArmLowerTime, 0.01f));
+
+	ArmRecoil = FMath::Max(ArmRecoil - DeltaSeconds / FMath::Max(ArmRecoilTime, 0.01f), 0.f);
+	const int32 ShotCount = MachineGun ? MachineGun->GetShotCount() : 0;
+	if (ShotCount != LastShotCount)
+	{
+		LastShotCount = ShotCount;
+		ArmRecoil = 1.f;
+	}
+
+	FHeavyAnimInstanceProxy& Proxy = GetProxyOnGameThread<FHeavyAnimInstanceProxy>();
+	Proxy.ArmAimWeight = FMath::SmoothStep(0.f, 1.f, ArmRaise);
+	Proxy.ArmAimDirection = ArmAimDirection;
+	Proxy.ArmRecoil = ArmRecoil * ArmRecoilDistance;
+	Proxy.UpperArmBone = UpperArmBone;
+	Proxy.ForearmBone = ForearmBone;
+	if (MachineGun && Proxy.HandBones != MachineGun->GetMuzzleBones())
+	{
+		Proxy.HandBones = MachineGun->GetMuzzleBones();
+	}
 }
 
 void UHeavyAnimInstance::UpdateSteerLean(float DeltaSeconds)
@@ -123,10 +173,15 @@ void UHeavyAnimInstance::UpdateSteerLean(float DeltaSeconds)
 	// since input only strafes.
 	const bool bTrackTarget = bIsLockedOn && !HeavyMovement->IsHoldingDashFacing() && !HeavyMovement->IsLockedRunning()
 		&& HeavyMovement->GetLockOnTarget();
+	const bool bFacingAim = HeavyMovement->IsFacingAim(); // Same idea for firing without a lock-on.
 	FVector LookDir = FVector::ZeroVector;
 	if (bTrackTarget)
 	{
 		LookDir = (HeavyMovement->GetLockOnTarget()->GetActorLocation() - OwnerCharacter->GetActorLocation()).GetSafeNormal2D();
+	}
+	else if (bFacingAim)
+	{
+		LookDir = HeavyMovement->GetAimDirection();
 	}
 	else if (InputStrength > KINDA_SMALL_NUMBER)
 	{
@@ -166,7 +221,7 @@ void UHeavyAnimInstance::UpdateSteerLean(float DeltaSeconds)
 		TargetHead.Pitch = -TargetSpine.Pitch * HeadLevelling;
 
 		// Bank into the turn: steering right drops the right shoulder. Not while strafing (no turn to bank into).
-		if (!bTrackTarget)
+		if (!bTrackTarget && !bFacingAim)
 		{
 			TargetSpine.Roll = (Steer / 90.f) * MaxSpineBank * SpeedFactor * (bInvertSteerBank ? -1.f : 1.f);
 		}

@@ -8,6 +8,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "HeavyCharacter.h"
+#include "HeavyMovementComponent.h"
 #include "LightningProjectile.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
@@ -68,7 +69,20 @@ void UMachineGunComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 		}
 	}
 
-	bFiring = bTriggerHeld && Heavy->CanFire();
+	const bool bCanFire = Heavy->CanFire();
+	bFiring = bTriggerHeld && bCanFire;
+	AimHoldLeft = bFiring ? AimHoldTime : AimHoldLeft - DeltaTime;
+	bAiming = bFiring || (bCanFire && AimHoldLeft > 0.f); // A run or dash drops the arm at once.
+	if (bAiming)
+	{
+		CurrentAimPoint = GetAimPoint(GetMuzzleLocation());
+	}
+	if (UHeavyMovementComponent* Movement = Heavy->GetHeavyMovement())
+	{
+		const bool bFaceAim = bAiming && bFaceAimWhileFiring && !Heavy->IsLockedOn();
+		Movement->SetAimDirection(bFaceAim ? FRotator(0.f, Heavy->GetControlRotation().Yaw, 0.f).Vector() : FVector::ZeroVector);
+	}
+
 	ShotCooldown -= DeltaTime;
 	if (!bFiring)
 	{
@@ -133,7 +147,7 @@ void UMachineGunComponent::FireShot()
 		return;
 	}
 	FVector Muzzle = GetMuzzleLocation();
-	const FVector AimDir = (GetAimPoint(Muzzle) - Muzzle).GetSafeNormal(UE_SMALL_NUMBER, Heavy->GetActorForwardVector());
+	const FVector AimDir = (CurrentAimPoint - Muzzle).GetSafeNormal(UE_SMALL_NUMBER, Heavy->GetActorForwardVector());
 	Muzzle += AimDir * MuzzleForwardOffset;
 
 	// If the arm pokes through a wall, shoot from the body so the bolt hits that wall.
@@ -151,6 +165,8 @@ void UMachineGunComponent::FireShot()
 	{
 		Projectile->Launch(ProjectileSpeed, DamagePerShot, Range, BoltMID);
 	}
+
+	++ShotCount;
 
 	if (MuzzleFlash && MuzzleFlashSize > 0.f)
 	{

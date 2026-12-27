@@ -176,6 +176,11 @@ FRotator UHeavyMovementComponent::GetDeltaRotation(float DeltaTime) const
 		return FRotator(0.f, Rate * DeltaTime, 0.f);
 	}
 
+	if (IsFacingAim())
+	{
+		return FRotator(0.f, AimTurnRate * DeltaTime, 0.f);
+	}
+
 	if (bRunStartTurning && !IsDashRotationLocked())
 	{
 		return FRotator(0.f, FMath::Max(SprintBurstTurnRate, RotationRate.Yaw) * DeltaTime, 0.f);
@@ -209,6 +214,10 @@ FRotator UHeavyMovementComponent::ComputeOrientToMovementRotation(const FRotator
 	if (IsFacingDash())
 	{
 		return FRotator(0.f, DashDirection.Rotation().Yaw, 0.f);
+	}
+	if (IsFacingAim())
+	{
+		return FRotator(0.f, AimDirection.Rotation().Yaw, 0.f);
 	}
 	if (!IsLockedOn() || !UpdatedComponent)
 	{
@@ -398,6 +407,12 @@ bool UHeavyMovementComponent::IsLockedRunning() const
 	}
 	// The dash keeps priority until it is finished; after that, running takes over from the dash facing.
 	return bLockedRunFacesInput && IsLockedOn() && IsSprintActive() && !IsDashing() && !IsDashRotationLocked() && !Acceleration.GetSafeNormal2D().IsNearlyZero();
+}
+
+bool UHeavyMovementComponent::IsFacingAim() const
+{
+	return !AimDirection.IsNearlyZero() && !IsLockedOn() && !IsRunning() && !IsRunTurning()
+		&& !IsDashing() && !IsDashRotationLocked() && !IsBackstepFacing();
 }
 
 void UHeavyMovementComponent::SetLockOnTarget(AActor* NewTarget)

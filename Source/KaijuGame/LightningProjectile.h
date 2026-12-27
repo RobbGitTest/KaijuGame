@@ -7,6 +7,7 @@
 #include "LightningProjectile.generated.h"
 
 class UMaterialInterface;
+class UNiagaraComponent;
 class UNiagaraSystem;
 class UStaticMeshComponent;
 
@@ -14,6 +15,7 @@ class UStaticMeshComponent;
  * A glowing bolt that flies straight and damages the first thing it hits (standard Unreal point damage).
  * It has no collision of its own: it sweeps ahead every frame, so fast bolts can't tunnel through targets and never
  * get in the way of Heavy, the camera or each other. Fired by UMachineGunComponent, which sets its speed and damage.
+ * Effects and sizes are set in the Blueprint subclass (BP_LightningBolt).
  */
 UCLASS()
 class KAIJUGAME_API ALightningProjectile : public AActor
@@ -47,9 +49,18 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile")
 	TObjectPtr<UNiagaraSystem> ImpactVFX;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Projectile", meta = (ClampMin = "0"))
+	float ImpactVFXScale = 1.f;
+
 protected:
+	virtual void OnConstruction(const FTransform& Transform) override;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> Bolt;
+
+	/** Optional looping effect that flies with the bolt, pointing along +X. Its scale is independent of the bolt's size. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<UNiagaraComponent> BoltVFX;
 
 private:
 	void Impact(const FHitResult& Hit);

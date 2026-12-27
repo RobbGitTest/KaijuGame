@@ -34,6 +34,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "MachineGun")
 	bool IsFiring() const { return bFiring; }
 
+	/** True while firing and for AimHoldTime afterwards: the arm stays up and Heavy keeps facing the aim. */
+	UFUNCTION(BlueprintPure, Category = "MachineGun")
+	bool IsAiming() const { return bAiming; }
+
+	/** World-space point the gun is aiming at. Only up to date while IsAiming. */
+	UFUNCTION(BlueprintPure, Category = "MachineGun")
+	FVector GetCurrentAimPoint() const { return CurrentAimPoint; }
+
+	/** Total shots fired; the arm kicks back every time it goes up. */
+	int32 GetShotCount() const { return ShotCount; }
+
+	const TArray<FName>& GetMuzzleBones() const { return MuzzleBones; }
+
 	/** Shots per second. At most one shot is fired per frame. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MachineGun", meta = (ClampMin = "0.1"))
 	float FireRate = 18.f;
@@ -62,6 +75,14 @@ public:
 	/** Moves the muzzle forward along the shot direction (cm). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MachineGun", meta = (Units = "cm"))
 	float MuzzleForwardOffset = 30.f;
+
+	/** Without a lock-on, turn Heavy to face the aim while firing (movement input strafes). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MachineGun")
+	bool bFaceAimWhileFiring = true;
+
+	/** The arm stays raised (and Heavy keeps facing the aim) this long after the last shot (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "MachineGun", meta = (ClampMin = "0", Units = "s"))
+	float AimHoldTime = 0.35f;
 
 	// --- Look ------------------------------------------------------------------------------
 
@@ -101,6 +122,10 @@ private:
 
 	bool bTriggerHeld = false;
 	bool bFiring = false;
+	bool bAiming = false;
+	float AimHoldLeft = 0.f;
+	FVector CurrentAimPoint = FVector::ZeroVector;
+	int32 ShotCount = 0;
 	float ShotCooldown = 0.f;
 	float FlashTimeLeft = 0.f;
 };

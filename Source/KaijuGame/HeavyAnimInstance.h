@@ -9,6 +9,7 @@
 class ACharacter;
 class UAnimSequenceBase;
 class UHeavyMovementComponent;
+class UMachineGunComponent;
 
 /**
  * C++ base for Heavy's Animation Blueprint (ABP_Heavy).
@@ -187,6 +188,49 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|Lean")
 	bool bEnableSteerLean = true;
 
+	// --- Tuning: left arm aim ----------------------------------------------------------------
+	// While the machine gun aims, the left arm straightens toward the aim on top of the finished pose
+	// (FHeavyAnimInstanceProxy). It needs no AnimGraph nodes.
+
+	/** Master switch for the arm aim. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim")
+	bool bEnableArmAim = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim")
+	FName UpperArmBone = TEXT("LeftArm_Jnt");
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim")
+	FName ForearmBone = TEXT("LeftElbow_Jnt");
+
+	/** Time for the arm to rise into the aim / drop back (s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0.01", Units = "s"))
+	float ArmRaiseTime = 0.1f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0.01", Units = "s"))
+	float ArmLowerTime = 0.3f;
+
+	/** How quickly the raised arm follows the aim. 0 = instantly. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0"))
+	float ArmAimInterpSpeed = 25.f;
+
+	/** How far the arm can reach from Heavy's facing: outward (left), across the body (right), up and down (deg). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0", ClampMax = "180", Units = "deg"))
+	float ArmMaxYawOut = 100.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0", ClampMax = "180", Units = "deg"))
+	float ArmMaxYawAcross = 40.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0", ClampMax = "90", Units = "deg"))
+	float ArmMaxPitch = 75.f;
+
+	/** The arm kicks back this far on every shot (cm). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0", Units = "cm"))
+	float ArmRecoilDistance = 4.f;
+
+	/** Time for the arm to recover from one kick (s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0.01", Units = "s"))
+	float ArmRecoilTime = 0.05f;
+
 	// --- Values for the AnimGraph ----------------------------------------------------------
 
 	/** Blend space X: 0 idle, 1 walk, 2 run. Smoothed. */
@@ -207,7 +251,7 @@ public:
 
 	/**
 	 * Blend weight for the strafe blend space (Blend node alpha: 0 = BS_Heavy_Movement, 1 = BS_Heavy_Strafe).
-	 * Rises when locked on; fades out while airborne (air poses) and while running locked on (normal run).
+	 * Rises when locked on or facing the free aim; fades out while airborne (air poses) and while running locked on (normal run).
 	 */
 	UPROPERTY(BlueprintReadOnly, Category = "Heavy|Anim")
 	float StrafeAlpha = 0.f;
@@ -260,6 +304,7 @@ public:
 protected:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
+	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;
 
 	UFUNCTION()
 	void HandleLiftoff();
@@ -281,6 +326,7 @@ protected:
 
 private:
 	void UpdateSteerLean(float DeltaSeconds);
+	void UpdateArmAim(float DeltaSeconds);
 	UAnimMontage* PlayOneShot(UAnimSequenceBase* Anim, float PlayRate);
 
 	/** Dynamic montage created for the current/last jump. */
@@ -297,6 +343,15 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UHeavyMovementComponent> HeavyMovement;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMachineGunComponent> MachineGun;
+
+	/** 0..1, linear; eased before use. */
+	float ArmRaise = 0.f;
+	FVector ArmAimDirection = FVector::ForwardVector;
+	float ArmRecoil = 0.f;
+	int32 LastShotCount = 0;
 
 	/** Actor-space lean (pitch/yaw/roll), smoothed, before conversion to component space. */
 	FRotator SpineLeanActor = FRotator::ZeroRotator;

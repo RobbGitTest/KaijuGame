@@ -369,6 +369,22 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Heavy|LockOn")
 	bool IsHoldingDashFacing() const;
 
+	// --- Free aim --------------------------------------------------------------------------
+	// Firing without a lock-on: Heavy faces where the camera aims and strafes, until the gun rests again.
+
+	/** Turn rate (deg/s) toward the aim while firing without a lock-on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|FreeAim", meta = (ClampMin = "0", Units = "deg"))
+	float AimTurnRate = 720.f;
+
+	/** Face this direction instead of the movement input. Zero = off. Dashes, runs and lock-on take priority. */
+	void SetAimDirection(const FVector& Direction) { AimDirection = Direction.GetSafeNormal2D(); }
+
+	/** True while Heavy faces the free aim and strafes. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|FreeAim")
+	bool IsFacingAim() const;
+
+	FVector GetAimDirection() const { return AimDirection; }
+
 	// --- Vertical (hover spring) -----------------------------------------------------------
 
 	/** Gap between the bottom of the capsule and the ground (cm). */
@@ -611,6 +627,7 @@ private:
 
 	TWeakObjectPtr<AActor> LockOnTarget;
 	FVector LockOnFocusLocation = FVector::ZeroVector;
+	FVector AimDirection = FVector::ZeroVector;
 	double DashFacingEndTime = -1.0e9;
 	double LockedRunStartTime = -1.0e9;
 
