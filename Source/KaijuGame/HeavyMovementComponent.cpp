@@ -42,6 +42,38 @@ void UHeavyMovementComponent::BeginPlay()
 	Fuel = MaxFuel;
 }
 
+void UHeavyMovementComponent::ResetMovement()
+{
+	StopMovementImmediately();
+	SetSprinting(false);
+	SetThrustHeld(false);
+	SetThrusting(false);
+	CancelRunTurn();
+	SprintBurstRemaining = 0.f;
+	bSprintBurstPending = false;
+	bRunStartTurning = false;
+	bInLiftoff = false;
+	bLiftoffFueled = false;
+	AirMomentumSpeed = 0.f;
+
+	DashTimeRemaining = 0.f;
+	bDashRecovering = false;
+	LastDashStartTime = -1.0e9;
+	DashFacingEndTime = -1.0e9;
+	AirDashesUsed = 0;
+	bFaceDash = false;
+	bLastDashWasBackstep = false;
+	BackstepTurnRemaining = 0.f;
+	bBackstepHopping = false;
+
+	Fuel = MaxFuel;
+	TimeSinceFuelUse = 0.f;
+	bFuelExhausted = false;
+	bBurningFuel = false;
+	bSprintNeedsRepress = false;
+	StartHovering();
+}
+
 float UHeavyMovementComponent::GetMaxSpeed() const
 {
 	return IsHovering() ? GetCurrentMaxHoverSpeed() : Super::GetMaxSpeed();

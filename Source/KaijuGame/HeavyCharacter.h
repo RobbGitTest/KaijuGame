@@ -7,6 +7,7 @@
 #include "HeavyCharacter.generated.h"
 
 class UCameraComponent;
+class AHeavyWreck;
 class UEnemyTestSpawner;
 class UHealthComponent;
 class UHeavyHUDWidget;
@@ -74,6 +75,19 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Heavy|LockOn")
 	bool IsLockedOn() const { return LockOnTarget.IsValid(); }
+
+	// --- Death -------------------------------------------------------------------------------
+
+	/** True from losing all health until the respawn. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Death")
+	bool IsDead() const { return bDead; }
+
+	/** Where Heavy comes back (for checkpoints). Starts out as the place it started the level. */
+	UFUNCTION(BlueprintCallable, Category = "Heavy|Death")
+	void SetRespawnPoint(const FVector& Location, const FRotator& Rotation);
+
+	virtual void FellOutOfWorld(const UDamageType& DmgType) override;
+	virtual float TakeDamage(float Damage, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
 	/** World-space aim point on the current target (its "LockOnPoint" component, else its bounds centre). */
 	UFUNCTION(BlueprintPure, Category = "Heavy|LockOn")
@@ -275,6 +289,28 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|DashVFX")
 	bool bAttachDashVFX = false;
 
+	// --- Death -----------------------------------------------------------------------------
+
+	/** Body left behind on death. Empty = none. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heavy|Death")
+	TSubclassOf<AHeavyWreck> WreckClass;
+
+	/** With more wrecks than this in the level, the oldest one disappears. 0 = keep all of them. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Death", meta = (ClampMin = "0"))
+	int32 MaxWrecks = 10;
+
+	/** Time between dying and coming back, watching the wreck. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Death", meta = (ClampMin = "0.1", Units = "s"))
+	float RespawnDelay = 3.f;
+
+	/** Heavy can't be hurt this long after respawning. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Death", meta = (ClampMin = "0", Units = "s"))
+	float RespawnProtection = 2.f;
+
+	/** The screen fades to black before the respawn and back in after it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Death", meta = (ClampMin = "0", Units = "s"))
+	float RespawnFadeTime = 0.4f;
+
 	// --- HUD -------------------------------------------------------------------------------
 
 	/** Widget created for the local player (WBP_HeavyHUD). Leave empty for no HUD. */
@@ -389,6 +425,25 @@ protected:
 	void HandleDashStarted();
 
 private:
+	UFUNCTION()
+	void HandleHealthDepleted();
+
+	void Die(bool bLeaveWreck);
+	void Respawn();
+	void EndRespawnProtection();
+	void SpawnWreck();
+	void FadeCamera(float From, float To) const;
+
+	bool bDead = false;
+	FTransform RespawnPoint;
+	FTimerHandle RespawnTimer;
+	FTimerHandle FadeTimer;
+	FTimerHandle ProtectionTimer;
+	TWeakObjectPtr<AHeavyWreck> CurrentWreck;
+
+	/** Away from the attacker while a hit is being handled, zero otherwise. */
+	FVector HitDirection = FVector::ZeroVector;
+
 	/** True while a run or dash is blocking weapons (without the resume delay). */
 	bool IsFireBlockedByMovement() const;
 

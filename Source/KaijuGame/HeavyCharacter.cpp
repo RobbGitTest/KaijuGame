@@ -10,18 +10,21 @@
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "HealthComponent.h"
 #include "HeavyAnimInstance.h"
 #include "HeavyHUDWidget.h"
 #include "HeavyMovementComponent.h"
+#include "HeavyWreck.h"
 #include "InputActionValue.h"
 #include "Kismet/GameplayStatics.h"
 #include "MachineGunComponent.h"
 #include "NiagaraComponent.h"
 #include "NiagaraDataInterfaceArrayFunctionLibrary.h"
 #include "NiagaraFunctionLibrary.h"
+#include "TimerManager.h"
 
 AHeavyCharacter::AHeavyCharacter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer.SetDefaultSubobjectClass<UHeavyMovementComponent>(ACharacter::CharacterMovementComponentName))
@@ -32,6 +35,7 @@ AHeavyCharacter::AHeavyCharacter(const FObjectInitializer& ObjectInitializer)
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 	MachineGun = CreateDefaultSubobject<UMachineGunComponent>(TEXT("MachineGun"));
 	EnemySpawner = CreateDefaultSubobject<UEnemyTestSpawner>(TEXT("EnemySpawner"));
+	WreckClass = AHeavyWreck::StaticClass();
 
 	// Capsule sized to the Heavy_Base mesh (~240 wide, ~230 tall). The capsule floats HoverHeight above the ground.
 	GetCapsuleComponent()->InitCapsuleSize(80.f, 115.f);
@@ -77,7 +81,10 @@ void AHeavyCharacter::HeavyDamage(float Amount)
 void AHeavyCharacter::BeginPlay()
 {
 	Super::BeginPlay();
+	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision); // The physics asset is for the wreck. Alive, only the capsule gets hit.
 	PreviousVelocity = GetVelocity();
+	SetRespawnPoint(GetActorLocation(), GetActorRotation());
+	Health->OnHealthDepleted.AddUniqueDynamic(this, &AHeavyCharacter::HandleHealthDepleted);
 	BaseFOV = FollowCamera->FieldOfView;
 	BaseArmLength = CameraBoom->TargetArmLength;
 	InitWingBeams();
@@ -375,6 +382,144 @@ void AHeavyCharacter::UpdateArmLength(float DeltaSeconds)
 		: Target;
 }
 
+// --- Death ---------------------------------------------------------------------------------
+
+void AHeavyCharacter::SetRespawnPoint(const FVector& Location, const FRotator& Rotation)
+{
+	RespawnPoint = FTransform(FRotator(0.f, Rotation.Yaw, 0.f), Location);
+}
+
+void AHeavyCharacter::HandleHealthDepleted()
+{
+	Die(true);
+}
+
+float AHeavyCharacter::TakeDamage(float Damage, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	const AActor* Attacker = EventInstigator && EventInstigator->GetPawn() ? EventInstigator->GetPawn() : DamageCauser;
+	HitDirection = Attacker && Attacker != this ? (GetActorLocation() - Attacker->GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector;
+	const float Taken = Super::TakeDamage(Damage, DamageEvent, EventInstigator, DamageCauser); // May kill: the wreck uses the direction.
+	HitDirection = FVector::ZeroVector;
+	return Taken;
+}
+
+void AHeavyCharacter::FellOutOfWorld(const UDamageType& DmgType)
+{
+	Die(false); // Instead of being destroyed. No wreck: nobody could reach it.
+}
+
+void AHeavyCharacter::Die(bool bLeaveWreck)
+{
+	if (bDead)
+	{
+		return;
+	}
+	bDead = true;
+	CurrentWreck.Reset();
+	if (bLeaveWreck)
+	{
+		SpawnWreck();
+	}
+
+	// Heavy itself is only hidden: the same actor comes back later, so the HUD, camera and settings live on.
+	FireReleased();
+	ClearLockOn();
+	BoostPressTime = -1.f;
+	SetWingBeamsOn(false);
+	SetActorHiddenInGame(true);
+	SetActorEnableCollision(false);
+	HeavyMovement->ResetMovement();
+	HeavyMovement->DisableMovement();
+	if (APlayerController* PC = Cast<APlayerController>(Controller))
+	{
+		DisableInput(PC);
+	}
+
+	FTimerManager& Timers = GetWorldTimerManager();
+	const float Delay = FMath::Max(RespawnDelay, 0.1f);
+	Timers.SetTimer(RespawnTimer, this, &AHeavyCharacter::Respawn, Delay, false);
+	if (RespawnFadeTime > 0.f && Delay > RespawnFadeTime)
+	{
+		Timers.SetTimer(FadeTimer, FTimerDelegate::CreateWeakLambda(this, [this] { FadeCamera(0.f, 1.f); }), Delay - RespawnFadeTime, false);
+	}
+}
+
+void AHeavyCharacter::SpawnWreck()
+{
+	if (!WreckClass)
+	{
+		return;
+	}
+	if (MaxWrecks > 0)
+	{
+		TArray<AHeavyWreck*> Wrecks;
+		for (TActorIterator<AHeavyWreck> It(GetWorld()); It; ++It)
+		{
+			Wrecks.Add(*It);
+		}
+		Wrecks.Sort([](const AHeavyWreck& A, const AHeavyWreck& B) { return A.CreationTime < B.CreationTime; });
+		for (int32 i = 0; i <= Wrecks.Num() - MaxWrecks; ++i)
+		{
+			Wrecks[i]->Destroy();
+		}
+	}
+
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	CurrentWreck = GetWorld()->SpawnActor<AHeavyWreck>(WreckClass, GetActorLocation(), GetActorRotation(), Params);
+	if (CurrentWreck.IsValid())
+	{
+		CurrentWreck->InitFromBody(GetMesh(), GetVelocity(), HitDirection);
+	}
+}
+
+void AHeavyCharacter::Respawn()
+{
+	SetActorEnableCollision(true);
+	const FVector Location = RespawnPoint.GetLocation();
+	const FRotator Rotation = RespawnPoint.Rotator();
+	if (!TeleportTo(Location, Rotation)) // Moves aside a little if something stands there...
+	{
+		TeleportTo(Location, Rotation, false, true); // ...but always comes back.
+	}
+
+	bDead = false;
+	CurrentWreck.Reset();
+	HeavyMovement->ResetMovement();
+	PreviousVelocity = FVector::ZeroVector;
+	SmoothedAcceleration = FVector::ZeroVector;
+	Health->ResetHealth();
+	SetActorHiddenInGame(false);
+	if (APlayerController* PC = Cast<APlayerController>(Controller))
+	{
+		EnableInput(PC);
+		PC->SetControlRotation(Rotation);
+	}
+	if (RespawnFadeTime > 0.f)
+	{
+		FadeCamera(1.f, 0.f);
+	}
+	if (RespawnProtection > 0.f)
+	{
+		SetCanBeDamaged(false);
+		GetWorldTimerManager().SetTimer(ProtectionTimer, this, &AHeavyCharacter::EndRespawnProtection, RespawnProtection, false);
+	}
+}
+
+void AHeavyCharacter::EndRespawnProtection()
+{
+	SetCanBeDamaged(true);
+}
+
+void AHeavyCharacter::FadeCamera(float From, float To) const
+{
+	const APlayerController* PC = Cast<APlayerController>(Controller);
+	if (PC && PC->PlayerCameraManager)
+	{
+		PC->PlayerCameraManager->StartCameraFade(From, To, RespawnFadeTime, FLinearColor::Black, false, To > 0.f);
+	}
+}
+
 void AHeavyCharacter::HandleDashStarted()
 {
 	if (!DashVFX || !HeavyMovement)
@@ -489,6 +634,14 @@ void AHeavyCharacter::LookStick(const FInputActionValue& Value)
 void AHeavyCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (bDead)
+	{
+		if (CurrentWreck.IsValid())
+		{
+			SetActorLocation(CurrentWreck->GetActorLocation()); // The camera watches the wreck.
+		}
+		return;
+	}
 	UpdateLockOn(DeltaSeconds);
 	UpdateArmLength(DeltaSeconds);
 	UpdateLean(DeltaSeconds);
@@ -515,7 +668,7 @@ bool AHeavyCharacter::IsFireBlockedByMovement() const
 bool AHeavyCharacter::CanFire() const
 {
 	const UWorld* World = GetWorld();
-	return World && !IsFireBlockedByMovement() && World->GetTimeSeconds() - LastFireBlockedTime >= FireResumeDelay;
+	return World && !bDead && !IsFireBlockedByMovement() && World->GetTimeSeconds() - LastFireBlockedTime >= FireResumeDelay;
 }
 
 void AHeavyCharacter::InitWingBeams()

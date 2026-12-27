@@ -484,6 +484,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Heavy|Thrust")
 	void SetThrustHeld(bool bHeld) { bThrustHeld = bHeld; }
 
+	/** Stops whatever Heavy is doing and starts over: hovering, standing still, full tank, nothing on cooldown (respawning). */
+	UFUNCTION(BlueprintCallable, Category = "Heavy|Hover")
+	void ResetMovement();
+
 	UFUNCTION(BlueprintPure, Category = "Heavy|Thrust")
 	bool IsThrusting() const { return bIsThrusting; }
 
