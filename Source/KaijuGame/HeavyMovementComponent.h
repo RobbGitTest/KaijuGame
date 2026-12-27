@@ -170,7 +170,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Thrust", meta = (ClampMin = "0", ClampMax = "1"))
 	float ThrustAirControl = 0.6f;
 
-	// --- Fuel: shared by every move that burns the red flame --------------------------------
+	// --- Fuel: shared by every move that burns the blue flame -------------------------------
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "1"))
 	float MaxFuel = 100.f;
@@ -187,7 +187,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0"))
 	float DashFuelCost = 25.f;
 
-	/** Fuel spent by a liftoff. Heavy can still jump when exhausted: free, and with the blue flame. */
+	/** Fuel spent by a liftoff. Heavy can still jump when exhausted: free, and with the red flame. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Fuel", meta = (ClampMin = "0"))
 	float LiftoffFuelCost = 10.f;
 
@@ -452,7 +452,7 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Heavy|Events")
 	FHeavyMovementEvent OnRunKick;
 
-	/** True while a move burns fuel: running, dashing, thrusting or rising from a fuelled liftoff. Matches the red flame. */
+	/** True while a move burns fuel: running, dashing, thrusting or rising from a fuelled liftoff. Matches the blue flame. */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Fuel")
 	bool IsBurningFuel() const { return bBurningFuel; }
 

@@ -6,11 +6,14 @@
 #include "GameFramework/Actor.h"
 #include "TargetDummy.generated.h"
 
+class UHealthComponent;
 class UStaticMeshComponent;
+class UWidgetComponent;
 
 /**
- * Test target for Heavy's lock-on. A tall pillar with a head marker.
- * Carries the "LockOnTarget" actor tag and a "LockOnPoint" component that the lock-on camera and reticle aim at.
+ * Test enemy for Heavy's lock-on and weapons. A tall pillar with a head marker and a floating health bar.
+ * At 0 health it disappears, then comes back at full health after RespawnDelay.
+ * Carries the "Enemy" and "LockOnTarget" actor tags and a "LockOnPoint" component that the lock-on camera and reticle aim at.
  * Optionally moves back and forth between its start position and StartLocation + MoveOffset.
  */
 UCLASS()
@@ -35,8 +38,26 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dummy|Movement", meta = (ClampMin = "0.1", Units = "s", EditCondition = "bMoveBackAndForth"))
 	float MovePeriod = 6.f;
 
+	/** Shown above the health bar. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dummy|Health")
+	FText DisplayName;
+
+	/** How long the dummy stays gone after its health reaches 0. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dummy|Health", meta = (ClampMin = "0.01", Units = "s"))
+	float RespawnDelay = 1.f;
+
+	UFUNCTION(BlueprintPure, Category = "Dummy|Health")
+	UHealthComponent* GetHealth() const { return Health; }
+
 protected:
 	virtual void BeginPlay() override;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<UHealthComponent> Health;
+
+	/** Screen-space health bar above the head. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<UWidgetComponent> HealthBar;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<USceneComponent> Root;
@@ -52,6 +73,16 @@ protected:
 	TObjectPtr<USceneComponent> LockOnPoint;
 
 private:
+	UFUNCTION()
+	void HandleHealthChanged(float NewHealth, float Delta);
+
+	UFUNCTION()
+	void HandleHealthDepleted();
+
+	void Respawn();
+	void SetPresent(bool bPresent);
+
+	FTimerHandle RespawnTimer;
 	FVector StartLocation = FVector::ZeroVector;
 	float MoveTime = 0.f;
 };

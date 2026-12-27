@@ -12,6 +12,7 @@ class UHeavyHUDWidget;
 class UHeavyMovementComponent;
 class UInputAction;
 class UInputMappingContext;
+class UMachineGunComponent;
 class UNiagaraComponent;
 class UNiagaraSystem;
 class USpringArmComponent;
@@ -53,7 +54,7 @@ public:
 
 	/**
 	 * Whether weapons may fire right now. False while running (not merely holding sprint), during a dash and its animation,
-	 * and for FireResumeDelay afterwards. Nothing fires yet: the future weapon code should check this every shot.
+	 * and for FireResumeDelay afterwards. Weapons check this for every shot.
 	 */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Weapons")
 	bool CanFire() const;
@@ -107,6 +108,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Heavy")
 	TObjectPtr<UHealthComponent> Health;
 
+	/** Lightning machine gun on the left arm. Fire rate, damage and look are set on this component. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Heavy")
+	TObjectPtr<UMachineGunComponent> MachineGun;
+
 	// --- Input -----------------------------------------------------------------------------
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heavy|Input")
@@ -138,6 +143,10 @@ protected:
 	/** Boolean. Middle mouse / right stick click: toggle lock-on. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heavy|Input")
 	TObjectPtr<UInputAction> LockOnAction;
+
+	/** Boolean. Left mouse / left shoulder: hold to fire the machine gun. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heavy|Input")
+	TObjectPtr<UInputAction> FireAction;
 
 	/** A boost press released faster than this (s) counts as a tap. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Input", meta = (ClampMin = "0", Units = "s"))
@@ -297,8 +306,8 @@ protected:
 
 	// --- Thruster VFX ----------------------------------------------------------------------
 	// Every Niagara component on Heavy whose system exposes RedColorArrayParam is treated as a thruster.
-	// The flame is "hot" (red) while sprinting at speed, rising from a liftoff, thrusting in the air, or dashing,
-	// and "cool" (blue) otherwise. On each change the matching colour array is copied into ActiveColorArrayParam.
+	// The flame is "hot" (blue, bright) while a move burns fuel: running, dashing, thrusting or a fuelled liftoff,
+	// and "cool" (red) otherwise. On each change the matching colour array is copied into ActiveColorArrayParam.
 
 	/** User array (in the Niagara system) that the Thruster emitter's Color module reads. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heavy|Thrusters")
@@ -319,7 +328,7 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Thrusters")
 	float CoolThrusterEmissive = 3.f;
 
-	/** True while the thrusters are in the red (hot) state. */
+	/** True while the thrusters are in the blue (hot) state. */
 	UFUNCTION(BlueprintPure, Category = "Heavy|Thrusters")
 	bool AreThrustersHot() const { return bThrustersHot; }
 
@@ -368,6 +377,8 @@ protected:
 	void BoostPressed();
 	void BoostReleased();
 	void LockOnPressed();
+	void FirePressed();
+	void FireReleased();
 
 	UFUNCTION()
 	void HandleDashStarted();

@@ -131,12 +131,12 @@ Switching between schemes should be smooth. The mech rotates, not snaps.
 ### 8.5 Fuel
 - One shared resource that works like a **stamina bar** (Dark Souls, Breath of the Wild). **Running, dashing,
   liftoff and thrust** all use it, which also limits dash spam.
-- **Red flame = burning fuel.** The thrusters are red exactly while a move uses fuel, and blue otherwise.
+- **Blue flame = burning fuel.** The thrusters are blue exactly while a move uses fuel, and red otherwise.
 - **Recharges quickly** a short moment after the last use: very fast on the ground, slower in the air.
 - Any fuel left is enough for one more dash or jump. **Emptying the tank exhausts Heavy:** no running,
   dashing or thrusting until part of the bar is back, and the recharge starts later.
 - After exhaustion a held run doesn't restart by itself; sprint must be pressed again.
-- Heavy can **always jump**, even exhausted. That jump is free and keeps the blue flame.
+- Heavy can **always jump**, even exhausted. That jump is free and keeps the red flame.
 - Shown on the HUD as a bar (red when low; the bar and its background pulse red while exhausted).
 
 ### 8.6 Dash evade

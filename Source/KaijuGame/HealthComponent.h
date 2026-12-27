@@ -13,7 +13,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FHealthChangedEvent, float, NewHeal
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FHealthDepletedEvent);
 
 /**
- * Hit points for any actor (Heavy now, targets and kaiju later). Listens to the owner's standard Unreal damage
+ * Hit points for any actor (Heavy, target dummies, kaiju later). Listens to the owner's standard Unreal damage
  * (UGameplayStatics::ApplyDamage and friends), so attackers don't need to know about this component.
  */
 UCLASS(ClassGroup = (Heavy), meta = (BlueprintSpawnableComponent))
@@ -31,6 +31,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Health")
 	void ChangeHealth(float Delta);
 
+	/** Back to full health, also after it was depleted (respawning). */
+	UFUNCTION(BlueprintCallable, Category = "Health")
+	void ResetHealth();
+
 	UFUNCTION(BlueprintPure, Category = "Health")
 	float GetHealth() const { return Health; }
 
@@ -43,7 +47,7 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Health")
 	FHealthChangedEvent OnHealthChanged;
 
-	/** Fired once when health reaches 0. Nothing reacts to it yet. */
+	/** Fired once when health reaches 0. */
 	UPROPERTY(BlueprintAssignable, Category = "Health")
 	FHealthDepletedEvent OnHealthDepleted;
 

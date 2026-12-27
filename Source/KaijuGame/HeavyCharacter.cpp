@@ -17,6 +17,7 @@
 #include "HeavyMovementComponent.h"
 #include "InputActionValue.h"
 #include "Kismet/GameplayStatics.h"
+#include "MachineGunComponent.h"
 #include "NiagaraComponent.h"
 #include "NiagaraDataInterfaceArrayFunctionLibrary.h"
 #include "NiagaraFunctionLibrary.h"
@@ -28,6 +29,7 @@ AHeavyCharacter::AHeavyCharacter(const FObjectInitializer& ObjectInitializer)
 
 	HeavyMovement = Cast<UHeavyMovementComponent>(GetCharacterMovement());
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
+	MachineGun = CreateDefaultSubobject<UMachineGunComponent>(TEXT("MachineGun"));
 
 	// Capsule sized to the Heavy_Base mesh (~240 wide, ~230 tall). The capsule floats HoverHeight above the ground.
 	GetCapsuleComponent()->InitCapsuleSize(80.f, 115.f);
@@ -137,6 +139,7 @@ void AHeavyCharacter::NotifyControllerChanged()
 	}
 	else
 	{
+		FireReleased();
 		RemoveHUD();
 	}
 }
@@ -179,6 +182,28 @@ void AHeavyCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 	if (LockOnAction)
 	{
 		Input->BindAction(LockOnAction, ETriggerEvent::Started, this, &AHeavyCharacter::LockOnPressed);
+	}
+	if (FireAction)
+	{
+		Input->BindAction(FireAction, ETriggerEvent::Started, this, &AHeavyCharacter::FirePressed);
+		Input->BindAction(FireAction, ETriggerEvent::Completed, this, &AHeavyCharacter::FireReleased);
+		Input->BindAction(FireAction, ETriggerEvent::Canceled, this, &AHeavyCharacter::FireReleased);
+	}
+}
+
+void AHeavyCharacter::FirePressed()
+{
+	if (MachineGun)
+	{
+		MachineGun->SetTriggerHeld(true);
+	}
+}
+
+void AHeavyCharacter::FireReleased()
+{
+	if (MachineGun)
+	{
+		MachineGun->SetTriggerHeld(false);
 	}
 }
 
@@ -300,7 +325,7 @@ void AHeavyCharacter::UpdateLockOn(float DeltaSeconds)
 	}
 
 	const FVector AimPoint = GetLockOnTargetLocation();
-	if (FVector::Dist(AimPoint, GetActorLocation()) > LockOnBreakDistance)
+	if (LockOnTarget->IsHidden() || FVector::Dist(AimPoint, GetActorLocation()) > LockOnBreakDistance)
 	{
 		ClearLockOn();
 		return;
@@ -586,16 +611,16 @@ void AHeavyCharacter::InitThrusters()
 		{
 			continue; // Wing beams are switched on/off separately.
 		}
-		const TArray<FLinearColor> Hot = UNiagaraDataInterfaceArrayFunctionLibrary::GetNiagaraArrayColor(Comp, RedColorArrayParam);
-		if (Hot.IsEmpty())
+		const TArray<FLinearColor> Red = UNiagaraDataInterfaceArrayFunctionLibrary::GetNiagaraArrayColor(Comp, RedColorArrayParam);
+		if (Red.IsEmpty())
 		{
 			continue; // Not a thruster system.
 		}
 		if (HotThrusterColors.IsEmpty())
 		{
 			// All thrusters share one system, so read the source palettes once.
-			HotThrusterColors = Hot;
-			CoolThrusterColors = UNiagaraDataInterfaceArrayFunctionLibrary::GetNiagaraArrayColor(Comp, BlueColorArrayParam);
+			CoolThrusterColors = Red;
+			HotThrusterColors = UNiagaraDataInterfaceArrayFunctionLibrary::GetNiagaraArrayColor(Comp, BlueColorArrayParam);
 		}
 		ThrusterComponents.Add(Comp);
 	}
@@ -612,7 +637,7 @@ void AHeavyCharacter::UpdateThrusters()
 		return;
 	}
 
-	// Red flame = burning fuel, always.
+	// Blue flame = burning fuel, always.
 	const bool bHot = HeavyMovement->IsBurningFuel();
 	if (bHot != bThrustersHot)
 	{

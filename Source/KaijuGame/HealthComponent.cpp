@@ -38,6 +38,13 @@ void UHealthComponent::ChangeHealth(float Delta)
 	}
 }
 
+void UHealthComponent::ResetHealth()
+{
+	const float OldHealth = Health;
+	Health = MaxHealth;
+	OnHealthChanged.Broadcast(Health, Health - OldHealth);
+}
+
 void UHealthComponent::HandleAnyDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType, AController* InstigatedBy, AActor* DamageCauser)
 {
 	if (Damage > 0.f)
