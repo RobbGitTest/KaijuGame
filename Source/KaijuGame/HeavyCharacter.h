@@ -6,7 +6,9 @@
 #include "GameFramework/Character.h"
 #include "HeavyCharacter.generated.h"
 
+class ALightningProjectile;
 class UCameraComponent;
+class UChargedShotComponent;
 class AHeavyWreck;
 class UEnemyTestSpawner;
 class UHealthComponent;
@@ -61,6 +63,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Heavy|Weapons")
 	bool CanFire() const;
 
+	/** True while the charged shot is charging; the machine gun pauses meanwhile. */
+	UFUNCTION(BlueprintPure, Category = "Heavy|Weapons")
+	bool IsChargingShot() const;
+
+	/** Middle point between bones or sockets of the mesh, or FallbackOffset in Heavy's space if it has none of them. */
+	FVector GetWeaponMuzzleLocation(const TArray<FName>& Bones, const FVector& FallbackOffset) const;
+
+	/** What a shot should fly at: the lock-on target (leading it when it moves), or whatever is in the centre of the screen. */
+	FVector GetWeaponAimPoint(const FVector& Muzzle, float ProjectileSpeed, float Range) const;
+
+	/** Spawns a shot fired by Heavy; the caller launches it. If the arm pokes through a wall it starts at the body, so it hits that wall. */
+	ALightningProjectile* SpawnWeaponProjectile(TSubclassOf<ALightningProjectile> ProjectileClass, const FVector& Muzzle, const FVector& Direction);
+
 	// --- Lock-on -----------------------------------------------------------------------------
 
 	/** Toggle: lock onto the best target in view, or release the current lock. */
@@ -69,6 +84,13 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Heavy|LockOn")
 	void ClearLockOn();
+
+	/**
+	 * While locked on: move the lock to the next target in a direction on screen (X = right, Y = up).
+	 * Returns false, keeping the current target, if there is none that way.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Heavy|LockOn")
+	bool SwitchLockOnTarget(FVector2D ScreenDirection);
 
 	UFUNCTION(BlueprintPure, Category = "Heavy|LockOn")
 	AActor* GetLockOnTarget() const { return LockOnTarget.Get(); }
@@ -127,6 +149,10 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Heavy")
 	TObjectPtr<UMachineGunComponent> MachineGun;
 
+	/** Charged shot with an area blast on the right arm. Charge time, damage and radius are set on this component. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Heavy")
+	TObjectPtr<UChargedShotComponent> ChargedShot;
+
 	/** Testing only: 1 / left trigger spawns enemies. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Heavy")
 	TObjectPtr<UEnemyTestSpawner> EnemySpawner;
@@ -166,6 +192,10 @@ protected:
 	/** Boolean. Left mouse / left shoulder: hold to fire the machine gun. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heavy|Input")
 	TObjectPtr<UInputAction> FireAction;
+
+	/** Boolean. Right mouse / right shoulder: hold to charge, release to fire the charged shot. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Heavy|Input")
+	TObjectPtr<UInputAction> ChargedShotAction;
 
 	/** A boost press released faster than this (s) counts as a tap. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|Input", meta = (ClampMin = "0", Units = "s"))
@@ -226,6 +256,25 @@ protected:
 	/** If nothing is in view, lock onto the nearest target in range instead (camera swings to it). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|LockOn")
 	bool bLockOnAllowOutsideView = true;
+
+	/** When the target dies, lock onto the next best one (chosen like a new lock-on) instead of releasing the lock. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|LockOn")
+	bool bLockOnNextTargetOnDeath = true;
+
+	/**
+	 * How far a quick mouse flick must go to switch targets while locked on (look input, after MouseLookSensitivity).
+	 * Lower = more sensitive, 0 = the mouse doesn't switch. One flick switches once, however long it is.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|LockOn|Switching", meta = (ClampMin = "0"))
+	float SwitchMouseThreshold = 6.f;
+
+	/** Mouse movement is forgotten over about this time, so slow drifting doesn't switch targets. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|LockOn|Switching", meta = (ClampMin = "0.01", Units = "s"))
+	float SwitchMouseMemory = 0.15f;
+
+	/** Right-stick deflection that switches targets while locked on. 0 = the stick doesn't switch. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Heavy|LockOn|Switching", meta = (ClampMin = "0", ClampMax = "1"))
+	float SwitchStickThreshold = 0.7f;
 
 	/**
 	 * Where the camera looks while locked on, from Heavy (0) to the target (1). The camera stays behind Heavy on the
@@ -420,6 +469,11 @@ protected:
 	void LockOnPressed();
 	void FirePressed();
 	void FireReleased();
+	void ChargedShotPressed();
+	void ChargedShotReleased();
+
+	/** Lets go of every weapon without firing (death, losing the controller). */
+	void StopWeapons();
 
 	UFUNCTION()
 	void HandleDashStarted();
@@ -447,14 +501,26 @@ private:
 	/** True while a run or dash is blocking weapons (without the resume delay). */
 	bool IsFireBlockedByMovement() const;
 
+	/** Turns Heavy toward the aim while a weapon wants that. */
+	void UpdateWeaponFacing();
+
 	double LastFireBlockedTime = -1.0e9;
 
+	/** Every target that can be acquired from here: right tag, visible, in range. */
+	TArray<AActor*> GetLockOnCandidates() const;
 	AActor* FindBestLockOnTarget() const;
+	void SetLockOn(AActor* Target);
+
+	/** Switches targets once when Flick passes Threshold, then waits for it to drop to half of that. */
+	void HandleSwitchFlick(const FVector2D& Flick, float Threshold, bool& bReady);
 	FVector GetTargetAimPoint(const AActor* Target) const;
 	void UpdateLockOn(float DeltaSeconds);
 	void UpdateArmLength(float DeltaSeconds);
 
 	TWeakObjectPtr<AActor> LockOnTarget;
+	FVector2D MouseFlick = FVector2D::ZeroVector;
+	bool bMouseSwitchReady = true;
+	bool bStickSwitchReady = true;
 	float BaseArmLength = 900.f;
 
 	void UpdateLean(float DeltaSeconds);

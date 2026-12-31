@@ -4,6 +4,7 @@
 
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
+#include "ChargedShotComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "EnemyTestSpawner.h"
@@ -20,6 +21,7 @@
 #include "HeavyWreck.h"
 #include "InputActionValue.h"
 #include "Kismet/GameplayStatics.h"
+#include "LightningProjectile.h"
 #include "MachineGunComponent.h"
 #include "NiagaraComponent.h"
 #include "NiagaraDataInterfaceArrayFunctionLibrary.h"
@@ -34,6 +36,7 @@ AHeavyCharacter::AHeavyCharacter(const FObjectInitializer& ObjectInitializer)
 	HeavyMovement = Cast<UHeavyMovementComponent>(GetCharacterMovement());
 	Health = CreateDefaultSubobject<UHealthComponent>(TEXT("Health"));
 	MachineGun = CreateDefaultSubobject<UMachineGunComponent>(TEXT("MachineGun"));
+	ChargedShot = CreateDefaultSubobject<UChargedShotComponent>(TEXT("ChargedShot"));
 	EnemySpawner = CreateDefaultSubobject<UEnemyTestSpawner>(TEXT("EnemySpawner"));
 	WreckClass = AHeavyWreck::StaticClass();
 
@@ -148,7 +151,7 @@ void AHeavyCharacter::NotifyControllerChanged()
 	}
 	else
 	{
-		FireReleased();
+		StopWeapons();
 		RemoveHUD();
 	}
 }
@@ -179,6 +182,7 @@ void AHeavyCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 	if (LookStickAction)
 	{
 		Input->BindAction(LookStickAction, ETriggerEvent::Triggered, this, &AHeavyCharacter::LookStick);
+		Input->BindAction(LookStickAction, ETriggerEvent::Completed, this, &AHeavyCharacter::LookStick); // Zero: the stick is back at rest.
 	}
 	if (JumpAction)
 	{
@@ -202,6 +206,12 @@ void AHeavyCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 		Input->BindAction(FireAction, ETriggerEvent::Completed, this, &AHeavyCharacter::FireReleased);
 		Input->BindAction(FireAction, ETriggerEvent::Canceled, this, &AHeavyCharacter::FireReleased);
 	}
+	if (ChargedShotAction)
+	{
+		Input->BindAction(ChargedShotAction, ETriggerEvent::Started, this, &AHeavyCharacter::ChargedShotPressed);
+		Input->BindAction(ChargedShotAction, ETriggerEvent::Completed, this, &AHeavyCharacter::ChargedShotReleased);
+		Input->BindAction(ChargedShotAction, ETriggerEvent::Canceled, this, &AHeavyCharacter::ChargedShotReleased);
+	}
 }
 
 void AHeavyCharacter::FirePressed()
@@ -220,6 +230,31 @@ void AHeavyCharacter::FireReleased()
 	}
 }
 
+void AHeavyCharacter::ChargedShotPressed()
+{
+	if (ChargedShot)
+	{
+		ChargedShot->SetTriggerHeld(true);
+	}
+}
+
+void AHeavyCharacter::ChargedShotReleased()
+{
+	if (ChargedShot)
+	{
+		ChargedShot->SetTriggerHeld(false);
+	}
+}
+
+void AHeavyCharacter::StopWeapons()
+{
+	FireReleased();
+	if (ChargedShot)
+	{
+		ChargedShot->CancelCharge();
+	}
+}
+
 void AHeavyCharacter::LockOnPressed()
 {
 	ToggleLockOn();
@@ -233,11 +268,14 @@ void AHeavyCharacter::ToggleLockOn()
 		return;
 	}
 
-	AActor* Target = FindBestLockOnTarget();
-	if (!Target)
+	if (AActor* Target = FindBestLockOnTarget())
 	{
-		return;
+		SetLockOn(Target);
 	}
+}
+
+void AHeavyCharacter::SetLockOn(AActor* Target)
+{
 	LockOnTarget = Target;
 	if (HeavyMovement)
 	{
@@ -280,11 +318,85 @@ FVector AHeavyCharacter::GetLockOnTargetLocation() const
 	return GetTargetAimPoint(LockOnTarget.Get());
 }
 
-AActor* AHeavyCharacter::FindBestLockOnTarget() const
+TArray<AActor*> AHeavyCharacter::GetLockOnCandidates() const
 {
 	TArray<AActor*> Candidates;
 	UGameplayStatics::GetAllActorsWithTag(this, LockOnTargetTag, Candidates);
+	Candidates.RemoveAll([this](const AActor* Candidate)
+	{
+		return !Candidate || Candidate == this || Candidate->IsHidden()
+			|| FVector::Dist(GetTargetAimPoint(Candidate), GetActorLocation()) > LockOnMaxDistance;
+	});
+	return Candidates;
+}
 
+bool AHeavyCharacter::SwitchLockOnTarget(FVector2D ScreenDirection)
+{
+	const FVector2D Wanted = ScreenDirection.GetSafeNormal();
+	if (!IsLockedOn() || Wanted.IsZero())
+	{
+		return false;
+	}
+
+	// Compare directions as seen from the camera, as yaw/pitch so targets behind it still count as left or right.
+	const FVector ViewOrigin = FollowCamera->GetComponentLocation();
+	const FVector ViewDir = Controller ? Controller->GetControlRotation().Vector() : GetActorForwardVector();
+	const float CosView = FMath::Cos(FMath::DegreesToRadians(LockOnViewAngle));
+	const FRotator CurrentDir = (GetLockOnTargetLocation() - ViewOrigin).Rotation();
+
+	AActor* Best = nullptr;
+	float BestScore = TNumericLimits<float>::Max();
+	for (AActor* Candidate : GetLockOnCandidates())
+	{
+		if (Candidate == LockOnTarget.Get())
+		{
+			continue;
+		}
+		const FVector AimPoint = GetTargetAimPoint(Candidate);
+		if (!bLockOnAllowOutsideView && FVector::DotProduct((AimPoint - GetActorLocation()).GetSafeNormal(), ViewDir) < CosView)
+		{
+			continue;
+		}
+		const FRotator Dir = (AimPoint - ViewOrigin).Rotation();
+		const FVector2D Offset(FMath::FindDeltaAngleDegrees(CurrentDir.Yaw, Dir.Yaw), Dir.Pitch - CurrentDir.Pitch);
+		const float Alignment = FVector2D::DotProduct(Offset.GetSafeNormal(), Wanted);
+		if (Alignment < 0.5f) // More than 60 degrees off the wanted direction.
+		{
+			continue;
+		}
+		// The nearest one on screen, preferring those straight along the wanted direction.
+		const float Score = Offset.Size() * (2.f - Alignment);
+		if (Score < BestScore)
+		{
+			BestScore = Score;
+			Best = Candidate;
+		}
+	}
+	if (!Best)
+	{
+		return false;
+	}
+	SetLockOn(Best);
+	return true;
+}
+
+void AHeavyCharacter::HandleSwitchFlick(const FVector2D& Flick, float Threshold, bool& bReady)
+{
+	// Also tracked while not locked on, so turning the camera as the lock starts doesn't switch right away.
+	const float Size = Flick.Size();
+	if (Size <= Threshold * 0.5f)
+	{
+		bReady = true;
+	}
+	else if (bReady && Threshold > 0.f && Size >= Threshold)
+	{
+		bReady = false;
+		SwitchLockOnTarget(Flick);
+	}
+}
+
+AActor* AHeavyCharacter::FindBestLockOnTarget() const
+{
 	const FVector ViewOrigin = GetActorLocation();
 	const FVector ViewDir = Controller ? Controller->GetControlRotation().Vector() : GetActorForwardVector();
 	const float CosView = FMath::Cos(FMath::DegreesToRadians(LockOnViewAngle));
@@ -294,15 +406,11 @@ AActor* AHeavyCharacter::FindBestLockOnTarget() const
 	AActor* Nearest = nullptr;
 	float NearestDist = TNumericLimits<float>::Max();
 
-	for (AActor* Candidate : Candidates)
+	for (AActor* Candidate : GetLockOnCandidates())
 	{
-		if (!Candidate || Candidate == this || Candidate->IsHidden())
-		{
-			continue;
-		}
 		const FVector ToTarget = GetTargetAimPoint(Candidate) - ViewOrigin;
 		const float Dist = ToTarget.Size();
-		if (Dist > LockOnMaxDistance || Dist < KINDA_SMALL_NUMBER)
+		if (Dist < KINDA_SMALL_NUMBER)
 		{
 			continue;
 		}
@@ -328,17 +436,27 @@ AActor* AHeavyCharacter::FindBestLockOnTarget() const
 
 void AHeavyCharacter::UpdateLockOn(float DeltaSeconds)
 {
+	MouseFlick *= FMath::Exp(-DeltaSeconds / FMath::Max(SwitchMouseMemory, 0.01f));
+	HandleSwitchFlick(MouseFlick, SwitchMouseThreshold, bMouseSwitchReady);
+
+	// Dead: destroyed, hidden (target dummies) or no longer tagged as a target (enemies).
+	const bool bTargetDied = LockOnTarget.IsStale()
+		|| (LockOnTarget.IsValid() && (LockOnTarget->IsHidden() || !LockOnTarget->ActorHasTag(LockOnTargetTag)));
+	if (bTargetDied)
+	{
+		ClearLockOn();
+		if (AActor* Next = bLockOnNextTargetOnDeath ? FindBestLockOnTarget() : nullptr)
+		{
+			SetLockOn(Next);
+		}
+	}
 	if (!LockOnTarget.IsValid())
 	{
-		if (HeavyMovement && HeavyMovement->IsLockedOn())
-		{
-			ClearLockOn(); // Target was destroyed.
-		}
 		return;
 	}
 
 	const FVector AimPoint = GetLockOnTargetLocation();
-	if (LockOnTarget->IsHidden() || !LockOnTarget->ActorHasTag(LockOnTargetTag) || FVector::Dist(AimPoint, GetActorLocation()) > LockOnBreakDistance)
+	if (FVector::Dist(AimPoint, GetActorLocation()) > LockOnBreakDistance)
 	{
 		ClearLockOn();
 		return;
@@ -422,8 +540,10 @@ void AHeavyCharacter::Die(bool bLeaveWreck)
 	}
 
 	// Heavy itself is only hidden: the same actor comes back later, so the HUD, camera and settings live on.
-	FireReleased();
+	StopWeapons();
 	ClearLockOn();
+	MouseFlick = FVector2D::ZeroVector;
+	bMouseSwitchReady = bStickSwitchReady = true;
 	BoostPressTime = -1.f;
 	SetWingBeamsOn(false);
 	SetActorHiddenInGame(true);
@@ -609,22 +729,24 @@ void AHeavyCharacter::Move(const FInputActionValue& Value)
 
 void AHeavyCharacter::Look(const FInputActionValue& Value)
 {
+	const FVector2D Axis = Value.Get<FVector2D>() * MouseLookSensitivity;
+	MouseFlick += Axis; // Switches lock-on targets, see UpdateLockOn.
 	if (IsLockedOn() && !bAllowLookWhileLockedOn)
 	{
 		return;
 	}
-	const FVector2D Axis = Value.Get<FVector2D>() * MouseLookSensitivity;
 	AddControllerYawInput(Axis.X);
 	AddControllerPitchInput(bInvertMouseY ? Axis.Y : -Axis.Y);
 }
 
 void AHeavyCharacter::LookStick(const FInputActionValue& Value)
 {
+	const FVector2D Axis = Value.Get<FVector2D>();
+	HandleSwitchFlick(Axis, SwitchStickThreshold, bStickSwitchReady);
 	if (IsLockedOn() && !bAllowLookWhileLockedOn)
 	{
 		return;
 	}
-	const FVector2D Axis = Value.Get<FVector2D>();
 	const float DeltaSeconds = GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.f;
 	AddControllerYawInput(Axis.X * GamepadLookRate.X * DeltaSeconds);
 	const float Pitch = Axis.Y * GamepadLookRate.Y * DeltaSeconds;
@@ -653,6 +775,82 @@ void AHeavyCharacter::Tick(float DeltaSeconds)
 	{
 		LastFireBlockedTime = GetWorld()->GetTimeSeconds();
 	}
+	UpdateWeaponFacing();
+}
+
+void AHeavyCharacter::UpdateWeaponFacing()
+{
+	if (HeavyMovement)
+	{
+		const bool bGunFaces = MachineGun && MachineGun->bFaceAimWhileFiring && MachineGun->IsAiming();
+		const bool bChargeFaces = ChargedShot && ChargedShot->bFaceAimWhileCharging && ChargedShot->IsAiming();
+		const bool bFaceAim = (bGunFaces || bChargeFaces) && !IsLockedOn();
+		HeavyMovement->SetAimDirection(bFaceAim ? FRotator(0.f, GetControlRotation().Yaw, 0.f).Vector() : FVector::ZeroVector);
+	}
+}
+
+bool AHeavyCharacter::IsChargingShot() const
+{
+	return ChargedShot && ChargedShot->IsCharging();
+}
+
+FVector AHeavyCharacter::GetWeaponMuzzleLocation(const TArray<FName>& Bones, const FVector& FallbackOffset) const
+{
+	const USkeletalMeshComponent* Body = GetMesh();
+	FVector Sum = FVector::ZeroVector;
+	int32 Count = 0;
+	for (const FName Bone : Bones)
+	{
+		if (Body && Body->DoesSocketExist(Bone)) // Also true for bones.
+		{
+			Sum += Body->GetSocketLocation(Bone);
+			++Count;
+		}
+	}
+	return Count > 0 ? Sum / Count : GetActorTransform().TransformPositionNoScale(FallbackOffset);
+}
+
+FVector AHeavyCharacter::GetWeaponAimPoint(const FVector& Muzzle, float ProjectileSpeed, float Range) const
+{
+	if (const AActor* Target = GetLockOnTarget())
+	{
+		// Lead a moving target: refine the flight time a few times.
+		const FVector TargetPoint = GetLockOnTargetLocation();
+		const FVector TargetVelocity = Target->GetVelocity();
+		FVector AimPoint = TargetPoint;
+		for (int32 i = 0; i < 3; ++i)
+		{
+			AimPoint = TargetPoint + TargetVelocity * (FVector::Dist(Muzzle, AimPoint) / FMath::Max(ProjectileSpeed, 1.f));
+		}
+		return AimPoint;
+	}
+
+	// Free aim: whatever is at the centre of the screen. Start level with Heavy so things between it and the camera don't count.
+	const FVector ViewDir = FollowCamera->GetForwardVector();
+	const FVector CameraLocation = FollowCamera->GetComponentLocation();
+	const FVector ViewStart = CameraLocation + ViewDir * FMath::Max(FVector::DotProduct(GetActorLocation() - CameraLocation, ViewDir), 0.f);
+	const FVector ViewEnd = ViewStart + ViewDir * Range;
+
+	FHitResult Hit;
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(WeaponAim), false, this);
+	return GetWorld()->LineTraceSingleByChannel(Hit, ViewStart, ViewEnd, ECC_WorldDynamic, Params) ? Hit.ImpactPoint : ViewEnd;
+}
+
+ALightningProjectile* AHeavyCharacter::SpawnWeaponProjectile(TSubclassOf<ALightningProjectile> ProjectileClass, const FVector& Muzzle, const FVector& Direction)
+{
+	if (!ProjectileClass)
+	{
+		return nullptr;
+	}
+	FHitResult Blocked;
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(WeaponMuzzle), false, this);
+	const bool bMuzzleBlocked = GetWorld()->LineTraceSingleByChannel(Blocked, GetActorLocation(), Muzzle, ECC_WorldDynamic, Params);
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = this;
+	SpawnParams.Instigator = this;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	return GetWorld()->SpawnActor<ALightningProjectile>(ProjectileClass, bMuzzleBlocked ? GetActorLocation() : Muzzle, Direction.Rotation(), SpawnParams);
 }
 
 bool AHeavyCharacter::IsFireBlockedByMovement() const

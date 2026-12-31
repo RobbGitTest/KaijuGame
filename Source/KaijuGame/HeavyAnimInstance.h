@@ -9,7 +9,9 @@
 class ACharacter;
 class UAnimSequenceBase;
 class UHeavyMovementComponent;
+class UChargedShotComponent;
 class UMachineGunComponent;
+struct FHeavyArmPose;
 
 /**
  * C++ base for Heavy's Animation Blueprint (ABP_Heavy).
@@ -188,8 +190,8 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|Lean")
 	bool bEnableSteerLean = true;
 
-	// --- Tuning: left arm aim ----------------------------------------------------------------
-	// While the machine gun aims, the left arm straightens toward the aim on top of the finished pose
+	// --- Tuning: arm aim ---------------------------------------------------------------------
+	// While the machine gun (left arm) or charged shot (right arm) aims, that arm straightens toward the aim on top of the finished pose
 	// (FHeavyAnimInstanceProxy). It needs no AnimGraph nodes.
 
 	/** Master switch for the arm aim. */
@@ -202,6 +204,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim")
 	FName ForearmBone = TEXT("LeftElbow_Jnt");
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim")
+	FName RightUpperArmBone = TEXT("RightArm_Jnt");
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim")
+	FName RightForearmBone = TEXT("RightElbow_Jnt");
+
 	/** Time for the arm to rise into the aim / drop back (s). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0.01", Units = "s"))
 	float ArmRaiseTime = 0.1f;
@@ -213,7 +221,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0"))
 	float ArmAimInterpSpeed = 25.f;
 
-	/** How far the arm can reach from Heavy's facing: outward (left), across the body (right), up and down (deg). */
+	/** How far the arm can reach from Heavy's facing: outward, across the body, up and down (deg). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0", ClampMax = "180", Units = "deg"))
 	float ArmMaxYawOut = 100.f;
 
@@ -223,13 +231,20 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0", ClampMax = "90", Units = "deg"))
 	float ArmMaxPitch = 75.f;
 
-	/** The arm kicks back this far on every shot (cm). */
+	/** The left arm kicks back this far on every machine gun shot (cm). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0", Units = "cm"))
 	float ArmRecoilDistance = 4.f;
 
 	/** Time for the arm to recover from one kick (s). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0.01", Units = "s"))
 	float ArmRecoilTime = 0.05f;
+
+	/** The same for the right arm and the charged shot. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0", Units = "cm"))
+	float ChargedRecoilDistance = 18.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Heavy|Anim|ArmAim", meta = (ClampMin = "0.01", Units = "s"))
+	float ChargedRecoilTime = 0.25f;
 
 	// --- Values for the AnimGraph ----------------------------------------------------------
 
@@ -327,6 +342,20 @@ protected:
 private:
 	void UpdateSteerLean(float DeltaSeconds);
 	void UpdateArmAim(float DeltaSeconds);
+
+	struct FArmState
+	{
+		/** 0..1, linear; eased before use. */
+		float Raise = 0.f;
+		FVector Direction = FVector::ForwardVector;
+		/** 1 right after a shot, down to 0. */
+		float Recoil = 0.f;
+		int32 LastShotCount = 0;
+	};
+
+	/** Yaw limits are relative to Heavy's facing, positive = right. */
+	void UpdateArm(FArmState& Arm, FHeavyArmPose& Pose, const TArray<FName>& HandBones, bool bWeaponAiming, const FVector& AimPoint,
+		int32 ShotCount, float RecoilDistance, float RecoilTime, float MinYaw, float MaxYaw, float DeltaSeconds) const;
 	UAnimMontage* PlayOneShot(UAnimSequenceBase* Anim, float PlayRate);
 
 	/** Dynamic montage created for the current/last jump. */
@@ -347,11 +376,11 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMachineGunComponent> MachineGun;
 
-	/** 0..1, linear; eased before use. */
-	float ArmRaise = 0.f;
-	FVector ArmAimDirection = FVector::ForwardVector;
-	float ArmRecoil = 0.f;
-	int32 LastShotCount = 0;
+	UPROPERTY(Transient)
+	TObjectPtr<UChargedShotComponent> ChargedShot;
+
+	FArmState LeftArm;
+	FArmState RightArm;
 
 	/** Actor-space lean (pitch/yaw/roll), smoothed, before conversion to component space. */
 	FRotator SpineLeanActor = FRotator::ZeroRotator;

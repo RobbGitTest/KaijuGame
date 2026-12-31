@@ -15,7 +15,8 @@ class UStaticMeshComponent;
 /**
  * Heavy's lightning machine gun (GDD 9.1): a rapid stream of bolts from the left arm while the trigger is held.
  * Shoots at the lock-on target (leading it when it moves), or at whatever is in the centre of the screen.
- * Follows AHeavyCharacter::CanFire, so it pauses during a run or dash and resumes by itself if still held.
+ * Follows AHeavyCharacter::CanFire, so it pauses during a run or dash (and while the charged shot charges) and resumes by
+ * itself if still held.
  */
 UCLASS(ClassGroup = (Heavy))
 class KAIJUGAME_API UMachineGunComponent : public UActorComponent
@@ -109,7 +110,6 @@ protected:
 private:
 	void FireShot();
 	FVector GetMuzzleLocation() const;
-	FVector GetAimPoint(const FVector& Muzzle) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<AHeavyCharacter> Heavy;

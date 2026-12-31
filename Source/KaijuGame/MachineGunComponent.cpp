@@ -2,13 +2,10 @@
 
 #include "MachineGunComponent.h"
 
-#include "Camera/CameraComponent.h"
-#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "HeavyCharacter.h"
-#include "HeavyMovementComponent.h"
 #include "LightningProjectile.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
@@ -70,17 +67,12 @@ void UMachineGunComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	}
 
 	const bool bCanFire = Heavy->CanFire();
-	bFiring = bTriggerHeld && bCanFire;
+	bFiring = bTriggerHeld && bCanFire && !Heavy->IsChargingShot();
 	AimHoldLeft = bFiring ? AimHoldTime : AimHoldLeft - DeltaTime;
 	bAiming = bFiring || (bCanFire && AimHoldLeft > 0.f); // A run or dash drops the arm at once.
 	if (bAiming)
 	{
-		CurrentAimPoint = GetAimPoint(GetMuzzleLocation());
-	}
-	if (UHeavyMovementComponent* Movement = Heavy->GetHeavyMovement())
-	{
-		const bool bFaceAim = bAiming && bFaceAimWhileFiring && !Heavy->IsLockedOn();
-		Movement->SetAimDirection(bFaceAim ? FRotator(0.f, Heavy->GetControlRotation().Yaw, 0.f).Vector() : FVector::ZeroVector);
+		CurrentAimPoint = Heavy->GetWeaponAimPoint(GetMuzzleLocation(), ProjectileSpeed, Range);
 	}
 
 	ShotCooldown -= DeltaTime;
@@ -98,46 +90,7 @@ void UMachineGunComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 
 FVector UMachineGunComponent::GetMuzzleLocation() const
 {
-	const USkeletalMeshComponent* Mesh = Heavy->GetMesh();
-	FVector Sum = FVector::ZeroVector;
-	int32 Count = 0;
-	for (const FName Bone : MuzzleBones)
-	{
-		if (Mesh && Mesh->DoesSocketExist(Bone)) // Also true for bones.
-		{
-			Sum += Mesh->GetSocketLocation(Bone);
-			++Count;
-		}
-	}
-	// Fallback without matching bones: roughly where the left arm is.
-	return Count > 0 ? Sum / Count : Heavy->GetActorTransform().TransformPositionNoScale(FVector(60.f, -100.f, 0.f));
-}
-
-FVector UMachineGunComponent::GetAimPoint(const FVector& Muzzle) const
-{
-	if (const AActor* Target = Heavy->GetLockOnTarget())
-	{
-		// Lead a moving target: refine the flight time a few times.
-		const FVector TargetPoint = Heavy->GetLockOnTargetLocation();
-		const FVector TargetVelocity = Target->GetVelocity();
-		FVector AimPoint = TargetPoint;
-		for (int32 i = 0; i < 3; ++i)
-		{
-			AimPoint = TargetPoint + TargetVelocity * (FVector::Dist(Muzzle, AimPoint) / FMath::Max(ProjectileSpeed, 1.f));
-		}
-		return AimPoint;
-	}
-
-	// Free aim: whatever is at the centre of the screen. Start level with Heavy so things between it and the camera don't count.
-	const UCameraComponent* Camera = Heavy->GetFollowCamera();
-	const FVector ViewDir = Camera->GetForwardVector();
-	const FVector ViewStart = Camera->GetComponentLocation()
-		+ ViewDir * FMath::Max(FVector::DotProduct(Heavy->GetActorLocation() - Camera->GetComponentLocation(), ViewDir), 0.f);
-	const FVector ViewEnd = ViewStart + ViewDir * Range;
-
-	FHitResult Hit;
-	const FCollisionQueryParams Params(SCENE_QUERY_STAT(MachineGunAim), false, Heavy);
-	return GetWorld()->LineTraceSingleByChannel(Hit, ViewStart, ViewEnd, ECC_WorldDynamic, Params) ? Hit.ImpactPoint : ViewEnd;
+	return Heavy->GetWeaponMuzzleLocation(MuzzleBones, FVector(60.f, -100.f, 0.f));
 }
 
 void UMachineGunComponent::FireShot()
@@ -150,18 +103,8 @@ void UMachineGunComponent::FireShot()
 	const FVector AimDir = (CurrentAimPoint - Muzzle).GetSafeNormal(UE_SMALL_NUMBER, Heavy->GetActorForwardVector());
 	Muzzle += AimDir * MuzzleForwardOffset;
 
-	// If the arm pokes through a wall, shoot from the body so the bolt hits that wall.
-	FHitResult Blocked;
-	const FCollisionQueryParams Params(SCENE_QUERY_STAT(MachineGunMuzzle), false, Heavy);
-	const bool bMuzzleBlocked = GetWorld()->LineTraceSingleByChannel(Blocked, Heavy->GetActorLocation(), Muzzle, ECC_WorldDynamic, Params);
-
 	const FVector ShotDir = FMath::VRandCone(AimDir, FMath::DegreesToRadians(SpreadAngle));
-	FActorSpawnParameters SpawnParams;
-	SpawnParams.Owner = Heavy;
-	SpawnParams.Instigator = Heavy;
-	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	if (ALightningProjectile* Projectile = GetWorld()->SpawnActor<ALightningProjectile>(
-		ProjectileClass, bMuzzleBlocked ? Heavy->GetActorLocation() : Muzzle, ShotDir.Rotation(), SpawnParams))
+	if (ALightningProjectile* Projectile = Heavy->SpawnWeaponProjectile(ProjectileClass, Muzzle, ShotDir))
 	{
 		Projectile->Launch(ProjectileSpeed, DamagePerShot, Range, BoltMID);
 	}

@@ -62,10 +62,12 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
 	TObjectPtr<UNiagaraComponent> BoltVFX;
 
-private:
-	void Impact(const FHitResult& Hit);
+	/** Hit something: flash, effect and damage to what it hit. */
+	virtual void Impact(const FHitResult& Hit);
 
-	float Speed = 0.f;
 	float Damage = 0.f;
+
+private:
+	float Speed = 0.f;
 	bool bImpacted = false;
 };

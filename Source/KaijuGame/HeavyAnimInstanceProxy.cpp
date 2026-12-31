@@ -16,18 +16,21 @@ namespace
 bool FHeavyAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode)
 {
 	EvaluateAnimationNode_WithRoot(Output, InRootNode);
-	if (ArmAimWeight > UE_KINDA_SMALL_NUMBER)
+	for (const FHeavyArmPose* Arm : { &LeftArm, &RightArm })
 	{
-		AimArm(Output.Pose);
+		if (Arm->Weight > UE_KINDA_SMALL_NUMBER)
+		{
+			AimArm(Output.Pose, *Arm);
+		}
 	}
 	return true;
 }
 
-void FHeavyAnimInstanceProxy::AimArm(FCompactPose& Pose) const
+void FHeavyAnimInstanceProxy::AimArm(FCompactPose& Pose, const FHeavyArmPose& Arm) const
 {
 	const FBoneContainer& Bones = Pose.GetBoneContainer();
-	const FCompactPoseBoneIndex UpperArm = FindBone(Bones, UpperArmBone);
-	const FCompactPoseBoneIndex Forearm = FindBone(Bones, ForearmBone);
+	const FCompactPoseBoneIndex UpperArm = FindBone(Bones, Arm.UpperArmBone);
+	const FCompactPoseBoneIndex Forearm = FindBone(Bones, Arm.ForearmBone);
 	if (!UpperArm.IsValid() || !Forearm.IsValid() || Pose.GetParentBoneIndex(Forearm) != UpperArm)
 	{
 		return; // Missing at this LOD, or a different skeleton.
@@ -46,7 +49,7 @@ void FHeavyAnimInstanceProxy::AimArm(FCompactPose& Pose) const
 
 	FVector Hand = FVector::ZeroVector;
 	int32 HandCount = 0;
-	for (const FName Name : HandBones)
+	for (const FName Name : Arm.HandBones)
 	{
 		const FCompactPoseBoneIndex Bone = FindBone(Bones, Name);
 		if (Bone.IsValid())
@@ -56,7 +59,7 @@ void FHeavyAnimInstanceProxy::AimArm(FCompactPose& Pose) const
 		}
 	}
 
-	const FVector Aim = GetComponentTransform().InverseTransformVectorNoScale(ArmAimDirection).GetSafeNormal();
+	const FVector Aim = GetComponentTransform().InverseTransformVectorNoScale(Arm.Direction).GetSafeNormal();
 	const FVector UpperDir = (ForearmCS.GetLocation() - UpperCS.GetLocation()).GetSafeNormal();
 	if (HandCount == 0 || Aim.IsNearlyZero() || UpperDir.IsNearlyZero())
 	{
@@ -73,7 +76,7 @@ void FHeavyAnimInstanceProxy::AimArm(FCompactPose& Pose) const
 	// Blend in each bone's local space, so the arm moves in an arc and never changes length.
 	FTransform& UpperLocal = Pose[UpperArm];
 	FTransform& ForearmLocal = Pose[Forearm];
-	UpperLocal.SetRotation(FQuat::Slerp(UpperLocal.GetRotation(), ParentCS.GetRotation().Inverse() * UpperTarget, ArmAimWeight).GetNormalized());
-	ForearmLocal.SetRotation(FQuat::Slerp(ForearmLocal.GetRotation(), UpperTarget.Inverse() * ForearmTarget, ArmAimWeight).GetNormalized());
-	UpperLocal.AddToTranslation(ParentCS.InverseTransformVector(-Aim * ArmRecoil * ArmAimWeight));
+	UpperLocal.SetRotation(FQuat::Slerp(UpperLocal.GetRotation(), ParentCS.GetRotation().Inverse() * UpperTarget, Arm.Weight).GetNormalized());
+	ForearmLocal.SetRotation(FQuat::Slerp(ForearmLocal.GetRotation(), UpperTarget.Inverse() * ForearmTarget, Arm.Weight).GetNormalized());
+	UpperLocal.AddToTranslation(ParentCS.InverseTransformVector(-Aim * Arm.Recoil * Arm.Weight));
 }

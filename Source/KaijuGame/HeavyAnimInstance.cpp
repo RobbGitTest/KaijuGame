@@ -3,6 +3,7 @@
 #include "HeavyAnimInstance.h"
 
 #include "Animation/AnimSequenceBase.h"
+#include "ChargedShotComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Character.h"
 #include "HeavyAnimInstanceProxy.h"
@@ -16,6 +17,7 @@ void UHeavyAnimInstance::NativeInitializeAnimation()
 	OwnerCharacter = Cast<ACharacter>(TryGetPawnOwner());
 	HeavyMovement = OwnerCharacter ? Cast<UHeavyMovementComponent>(OwnerCharacter->GetCharacterMovement()) : nullptr;
 	MachineGun = OwnerCharacter ? OwnerCharacter->FindComponentByClass<UMachineGunComponent>() : nullptr;
+	ChargedShot = OwnerCharacter ? OwnerCharacter->FindComponentByClass<UChargedShotComponent>() : nullptr;
 
 	if (HeavyMovement)
 	{
@@ -125,40 +127,56 @@ FAnimInstanceProxy* UHeavyAnimInstance::CreateAnimInstanceProxy()
 
 void UHeavyAnimInstance::UpdateArmAim(float DeltaSeconds)
 {
-	const bool bAim = bEnableArmAim && MachineGun && MachineGun->IsAiming();
+	FHeavyAnimInstanceProxy& Proxy = GetProxyOnGameThread<FHeavyAnimInstanceProxy>();
+	Proxy.LeftArm.UpperArmBone = UpperArmBone;
+	Proxy.LeftArm.ForearmBone = ForearmBone;
+	Proxy.RightArm.UpperArmBone = RightUpperArmBone;
+	Proxy.RightArm.ForearmBone = RightForearmBone;
+	if (MachineGun)
+	{
+		UpdateArm(LeftArm, Proxy.LeftArm, MachineGun->GetMuzzleBones(), MachineGun->IsAiming(), MachineGun->GetCurrentAimPoint(),
+			MachineGun->GetShotCount(), ArmRecoilDistance, ArmRecoilTime, -ArmMaxYawOut, ArmMaxYawAcross, DeltaSeconds);
+	}
+	if (ChargedShot)
+	{
+		UpdateArm(RightArm, Proxy.RightArm, ChargedShot->GetMuzzleBones(), ChargedShot->IsAiming(), ChargedShot->GetCurrentAimPoint(),
+			ChargedShot->GetShotCount(), ChargedRecoilDistance, ChargedRecoilTime, -ArmMaxYawAcross, ArmMaxYawOut, DeltaSeconds);
+	}
+}
+
+void UHeavyAnimInstance::UpdateArm(FArmState& Arm, FHeavyArmPose& Pose, const TArray<FName>& HandBones, bool bWeaponAiming,
+	const FVector& AimPoint, int32 ShotCount, float RecoilDistance, float RecoilTime, float MinYaw, float MaxYaw, float DeltaSeconds) const
+{
+	const bool bAim = bEnableArmAim && bWeaponAiming;
 	if (bAim)
 	{
-		// From the shoulder to the aim point, kept within the arm's reach. The bolts themselves always go to the aim point.
-		const FVector Shoulder = GetSkelMeshComponent()->GetBoneLocation(UpperArmBone);
-		const FVector Local = OwnerCharacter->GetActorQuat().UnrotateVector(MachineGun->GetCurrentAimPoint() - Shoulder);
+		// From the shoulder to the aim point, kept within the arm's reach. The shots themselves always go to the aim point.
+		const FVector Shoulder = GetSkelMeshComponent()->GetBoneLocation(Pose.UpperArmBone);
+		const FVector Local = OwnerCharacter->GetActorQuat().UnrotateVector(AimPoint - Shoulder);
 		FRotator Reach = Local.Rotation();
-		Reach.Yaw = FMath::Clamp(Reach.Yaw, -ArmMaxYawOut, ArmMaxYawAcross);
+		Reach.Yaw = FMath::Clamp(Reach.Yaw, MinYaw, MaxYaw);
 		Reach.Pitch = FMath::Clamp(Reach.Pitch, -ArmMaxPitch, ArmMaxPitch);
 		const FVector Target = OwnerCharacter->GetActorQuat().RotateVector(Reach.Vector());
 
-		const bool bSnap = ArmRaise <= 0.f || ArmAimInterpSpeed <= 0.f;
-		ArmAimDirection = bSnap ? Target
-			: FMath::VInterpTo(ArmAimDirection, Target, DeltaSeconds, ArmAimInterpSpeed).GetSafeNormal(UE_SMALL_NUMBER, Target);
+		const bool bSnap = Arm.Raise <= 0.f || ArmAimInterpSpeed <= 0.f;
+		Arm.Direction = bSnap ? Target
+			: FMath::VInterpTo(Arm.Direction, Target, DeltaSeconds, ArmAimInterpSpeed).GetSafeNormal(UE_SMALL_NUMBER, Target);
 	}
-	ArmRaise = FMath::FInterpConstantTo(ArmRaise, bAim ? 1.f : 0.f, DeltaSeconds, 1.f / FMath::Max(bAim ? ArmRaiseTime : ArmLowerTime, 0.01f));
+	Arm.Raise = FMath::FInterpConstantTo(Arm.Raise, bAim ? 1.f : 0.f, DeltaSeconds, 1.f / FMath::Max(bAim ? ArmRaiseTime : ArmLowerTime, 0.01f));
 
-	ArmRecoil = FMath::Max(ArmRecoil - DeltaSeconds / FMath::Max(ArmRecoilTime, 0.01f), 0.f);
-	const int32 ShotCount = MachineGun ? MachineGun->GetShotCount() : 0;
-	if (ShotCount != LastShotCount)
+	Arm.Recoil = FMath::Max(Arm.Recoil - DeltaSeconds / FMath::Max(RecoilTime, 0.01f), 0.f);
+	if (ShotCount != Arm.LastShotCount)
 	{
-		LastShotCount = ShotCount;
-		ArmRecoil = 1.f;
+		Arm.LastShotCount = ShotCount;
+		Arm.Recoil = 1.f;
 	}
 
-	FHeavyAnimInstanceProxy& Proxy = GetProxyOnGameThread<FHeavyAnimInstanceProxy>();
-	Proxy.ArmAimWeight = FMath::SmoothStep(0.f, 1.f, ArmRaise);
-	Proxy.ArmAimDirection = ArmAimDirection;
-	Proxy.ArmRecoil = ArmRecoil * ArmRecoilDistance;
-	Proxy.UpperArmBone = UpperArmBone;
-	Proxy.ForearmBone = ForearmBone;
-	if (MachineGun && Proxy.HandBones != MachineGun->GetMuzzleBones())
+	Pose.Weight = FMath::SmoothStep(0.f, 1.f, Arm.Raise);
+	Pose.Direction = Arm.Direction;
+	Pose.Recoil = Arm.Recoil * RecoilDistance;
+	if (Pose.HandBones != HandBones)
 	{
-		Proxy.HandBones = MachineGun->GetMuzzleBones();
+		Pose.HandBones = HandBones;
 	}
 }
 
